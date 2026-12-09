@@ -1,4 +1,7 @@
 import type {
+  ChatMessage,
+  ChatSession,
+  ChunkDetail,
   DocumentResponse,
   FieldError,
   ProjectResponse,
@@ -263,7 +266,7 @@ export function refreshOnce(): Promise<RefreshResult | null> {
 // ---------------------------------------------------------------------------
 
 export interface RequestOptions {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "DELETE";
   body?: unknown;
   /** Send the bearer token, and refresh-and-retry once on a 401. */
   auth?: boolean;
@@ -429,6 +432,36 @@ export const api = {
         auth: true,
         ...(signal !== undefined ? { signal } : {}),
       });
+    },
+  },
+
+  chat: {
+    sessions(projectId: string, signal?: AbortSignal): Promise<ChatSession[]> {
+      return request<ChatSession[]>(`/projects/${encodeURIComponent(projectId)}/chat/sessions`, {
+        auth: true,
+        ...(signal !== undefined ? { signal } : {}),
+      });
+    },
+
+    messages(projectId: string, sessionId: string, signal?: AbortSignal): Promise<ChatMessage[]> {
+      return request<ChatMessage[]>(
+        `/projects/${encodeURIComponent(projectId)}/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
+        { auth: true, ...(signal !== undefined ? { signal } : {}) },
+      );
+    },
+
+    deleteSession(projectId: string, sessionId: string): Promise<void> {
+      return request<void>(
+        `/projects/${encodeURIComponent(projectId)}/chat/sessions/${encodeURIComponent(sessionId)}`,
+        { method: "DELETE", auth: true },
+      );
+    },
+
+    chunk(projectId: string, chunkId: string, signal?: AbortSignal): Promise<ChunkDetail> {
+      return request<ChunkDetail>(
+        `/projects/${encodeURIComponent(projectId)}/chunks/${encodeURIComponent(chunkId)}`,
+        { auth: true, ...(signal !== undefined ? { signal } : {}) },
+      );
     },
   },
 };
