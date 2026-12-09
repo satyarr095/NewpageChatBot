@@ -1,0 +1,201 @@
+"""Application configuration.
+
+Settings are loaded from environment variables (and a local ``.env`` file in
+development) and validated at import time, so a misconfigured deployment fails
+to boot rather than running in an insecure state.
+"""
+
+from __future__ import annotations
+
+import sys
+from functools import lru_cache
+from typing import Annotated, Literal
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+Environment = Literal["local", "staging", "production"]
+
+#: Values that commonly survive from a template into a real deployment. Any of
+#: these in a secret field is treated as "unset" rather than a valid secret.
+_PLACEHOLDER_SECRETS = frozenset(
+    {
+        "changeme",
+        "change-me",
+        "secret",
+        "password",
+        "test",
+        "dev",
+        "development",
+        "replace-me",
+        "your-secret-key",
+        "string",
+    }
+)
+
+#: Minimum secret length. 32 characters of ``token_urlsafe`` output is ~192
+#: bits of entropy, far beyond brute-force reach for an HMAC signing key.
+_MIN_SECRET_LENGTH = 32
+
+
+class Settings(BaseSettings):
+    """Validated application settings."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+        extra="ignore",
+    )
+
+    # -- Meta ---------------------------------------------------------------
+    PROJECT_NAME: str = "NewpageChatBot API"
+    VERSION: str = "0.1.0"
+    ENVIRONMENT: Environment = "local"
+    API_V1_PREFIX: str = "/api/v1"
+
+    # -- Database -----------------------------------------------------------
+    DATABASE_URL: str
+    TEST_DATABASE_URL: str | None = None
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 5
+    DB_POOL_TIMEOUT: int = 30
+    DB_POOL_RECYCLE: int = 1800
+    DB_ECHO: bool = False
+
+    # -- Secrets ------------------------------------------------------------
+    JWT_SECRET_KEY: SecretStr
+    PASSWORD_PEPPER: SecretStr
+    JWT_ALGORITHM: Literal["HS256"] = "HS256"
+    #: Pinned so a token minted by another service sharing the secret, or for a
+    #: future second audience, cannot be replayed against this API.
+    JWT_ISSUER: str = "newpage-auth"
+    JWT_AUDIENCE: str = "newpage-api"
+    #: Clock-skew tolerance. Kept small: leeway extends every token's life.
+    JWT_LEEWAY_SECONDS: Annotated[int, Field(ge=0, le=60)] = 5
+
+    # -- Token lifetimes ----------------------------------------------------
+    ACCESS_TOKEN_EXPIRE_MINUTES: Annotated[int, Field(gt=0, le=60)] = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: Annotated[int, Field(gt=0, le=90)] = 7
+
+    # -- Password policy ----------------------------------------------------
+    #: NIST SP 800-63B favours length over composition rules.
+    PASSWORD_MIN_LENGTH: Annotated[int, Field(ge=8)] = 12
+    PASSWORD_MAX_LENGTH: int = 1024
+
+    # -- Account lockout ----------------------------------------------------
+    MAX_FAILED_LOGINS: Annotated[int, Field(gt=0)] = 5
+    LOCKOUT_MINUTES: Annotated[int, Field(gt=0)] = 15
+
+    # -- HTTP ---------------------------------------------------------------
+    CORS_ORIGINS: list[str] = ["http://localhost:5173"]
+    ALLOWED_HOSTS: list[str] = ["*"]
+    COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
+    REFRESH_COOKIE_NAME: str = "newpage_refresh_token"
+
+    # -- Rate limits (slowapi syntax) ---------------------------------------
+    #: Disabled in tests, where a shared in-memory limiter would make
+    #: unrelated tests fail with 429 depending on execution order.
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_LOGIN: str = "5/minute"
+    RATE_LIMIT_SIGNUP: str = "3/minute"
+    RATE_LIMIT_REFRESH: str = "10/minute"
+
+    # -- Logging ------------------------------------------------------------
+    LOG_LEVEL: str = "INFO"
+    LOG_JSON: bool = False
+
+    # ---------------------------------------------------------------- checks
+    @field_validator("JWT_SECRET_KEY", "PASSWORD_PEPPER")
+    @classmethod
+    def _secret_must_be_strong(cls, v: SecretStr) -> SecretStr:
+        raw = v.get_secret_value()
+        normalized = raw.strip().lower()
+
+        # Placeholder check runs FIRST and matches prefixes. Checking length
+        # first would mask it, since every known placeholder is shorter than
+        # the minimum -- and padding a placeholder out to length (e.g.
+        # "changeme-changeme-changeme-changeme") must still be rejected.
+        if normalized in _PLACEHOLDER_SECRETS or any(
+            normalized.startswith(p) for p in _PLACEHOLDER_SECRETS
+        ):
+            msg = (
+                "secret looks like a placeholder from .env.example; generate a real "
+                'one with: python3 -c "import secrets; print(secrets.token_urlsafe(48))"'
+            )
+            raise ValueError(msg)
+
+        if len(raw) < _MIN_SECRET_LENGTH:
+            msg = (
+                f"secret must be at least {_MIN_SECRET_LENGTH} characters "
+                f"(got {len(raw)}). Generate one with: "
+                'python3 -c "import secrets; print(secrets.token_urlsafe(48))"'
+            )
+            raise ValueError(msg)
+
+        # A single repeated character reaches the length bar with ~no entropy.
+        if len(set(raw)) < 8:
+            msg = (
+                f"secret has too little variety ({len(set(raw))} distinct "
+                "chars); use a randomly generated value"
+            )
+            raise ValueError(msg)
+        return v
+
+    @field_validator("DATABASE_URL", "TEST_DATABASE_URL")
+    @classmethod
+    def _must_be_async_driver(cls, v: str | None) -> str | None:
+        """Guard against a sync URL, which fails confusingly deep in the stack."""
+        if v is not None and not v.startswith("postgresql+asyncpg://"):
+            msg = "must be a postgresql+asyncpg:// URL (this app uses async SQLAlchemy)"
+            raise ValueError(msg)
+        return v
+
+    @model_validator(mode="after")
+    def _production_hardening(self) -> Settings:
+        if self.ENVIRONMENT != "production":
+            return self
+
+        problems: list[str] = []
+        if not self.COOKIE_SECURE:
+            problems.append("COOKIE_SECURE must be true in production (HTTPS only)")
+        if self.COOKIE_SAMESITE == "none" and not self.COOKIE_SECURE:
+            problems.append("COOKIE_SAMESITE=none requires COOKIE_SECURE=true")
+        if "*" in self.CORS_ORIGINS:
+            problems.append("CORS_ORIGINS must not be '*' when credentials are allowed")
+        if self.ALLOWED_HOSTS == ["*"]:
+            problems.append("ALLOWED_HOSTS must be an explicit list in production")
+        if any(o.startswith("http://") for o in self.CORS_ORIGINS):
+            problems.append("CORS_ORIGINS must use https:// in production")
+        if self.DB_ECHO:
+            problems.append("DB_ECHO must be false in production (leaks query data to logs)")
+        if problems:
+            raise ValueError("insecure production configuration: " + "; ".join(problems))
+        return self
+
+    # ------------------------------------------------------------- helpers
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT == "production"
+
+    @property
+    def refresh_cookie_path(self) -> str:
+        """Scope the cookie so it is only ever sent to the auth endpoints."""
+        return f"{self.API_V1_PREFIX}/auth"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the singleton settings instance.
+
+    Cached so the ``.env`` file is parsed once per process.
+    """
+    try:
+        return Settings()
+    except Exception as exc:  # pragma: no cover - startup failure path
+        print(f"FATAL: invalid configuration:\n{exc}", file=sys.stderr)
+        raise
+
+
+settings = get_settings()
