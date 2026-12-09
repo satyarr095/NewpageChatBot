@@ -6,6 +6,7 @@ enricher tests drive its fallback paths rather than any provider.
 
 from __future__ import annotations
 
+import subprocess
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,9 +14,9 @@ from typing import Any
 
 import pytest
 from app.core.config import settings
-from app.ingestion import enricher, separator, storage
+from app.ingestion import enricher, parser, separator, storage
 from app.ingestion.models import Document
-from app.ingestion.schemas import ChunkImage, ChunkParts
+from app.ingestion.schemas import ChunkImage, ChunkParts, ChunkTable
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -287,7 +288,12 @@ def test_separator_handles_a_plain_text_chunk() -> None:
 def _parts_with_table() -> ChunkParts:
     return ChunkParts(
         text="Revenue summary.",
-        tables_html=["<table></table>"],
+        tables=[
+            ChunkTable(
+                html="<table></table>",
+                image=ChunkImage(data=b"t", mime_type="image/png", page_number=1),
+            )
+        ],
         images=[ChunkImage(data=b"x", mime_type="image/png", page_number=1)],
     )
 
@@ -298,9 +304,10 @@ async def test_enricher_falls_back_when_disabled(monkeypatch: pytest.MonkeyPatch
 
     parts = _parts_with_table()
     result = await enricher.enrich_all(None, [parts])
-    assert result == [enricher.fallback_text(parts)]
-    assert "[Contains 1 table(s)]" in result[0]
-    assert "[Contains 1 image(s)]" in result[0]
+    assert [item.description for item in result] == [enricher.fallback_text(parts)]
+    assert "[Contains 1 table(s)]" in result[0].description
+    assert "[Contains 1 image(s)]" in result[0].description
+    assert result[0].markdown_tables == []
 
 
 async def test_enricher_falls_back_when_the_model_raises() -> None:
@@ -312,7 +319,7 @@ async def test_enricher_falls_back_when_the_model_raises() -> None:
 
     parts = _parts_with_table()
     result = await enricher.enrich_all(Boom(), [parts])  # type: ignore[arg-type]
-    assert result == [enricher.fallback_text(parts)]
+    assert [item.description for item in result] == [enricher.fallback_text(parts)]
 
 
 async def test_enricher_skips_the_model_for_text_only_chunks() -> None:
@@ -324,4 +331,181 @@ async def test_enricher_skips_the_model_for_text_only_chunks() -> None:
 
     parts = ChunkParts(text="plain prose")
     result = await enricher.enrich_all(Tripwire(), [parts])  # type: ignore[arg-type]
-    assert result == ["plain prose"]
+    assert [item.description for item in result] == ["plain prose"]
+
+
+def _table_element(payload: str | None) -> _Element:
+    meta = _Meta(
+        page_number=1,
+        text_as_html="<table><thead><tr><th>Region</th></tr></thead><tbody></tbody></table>",
+    )
+    if payload is not None:
+        meta.image_base64 = payload
+        meta.image_mime_type = "image/jpeg"
+    return _Element("Table", "Region Revenue EMEA 4.2 APAC 7.8", meta)
+
+
+def test_separator_keeps_a_table_crop_with_its_html() -> None:
+    """The crop is the only faithful record of a table's rows: structure
+    inference returns a header with an empty body, and the flattened text is
+    column-major. Discarding the crop is what left the model guessing."""
+    import base64
+
+    jpeg = b"\xff\xd8\xff\xe0fake-jpeg"
+    chunk = _Element(
+        "CompositeElement",
+        "Q4 revenue",
+        _Meta(orig_elements=[_table_element(base64.b64encode(jpeg).decode())]),
+    )
+
+    parts = separator.separate(chunk)
+
+    assert len(parts.tables) == 1
+    assert parts.tables[0].image is not None
+    assert parts.tables[0].image.data == jpeg
+    assert parts.tables[0].image.mime_type == "image/jpeg"
+    assert parts.tables_html == [
+        "<table><thead><tr><th>Region</th></tr></thead><tbody></tbody></table>"
+    ]
+
+
+def test_separator_keeps_a_table_whose_crop_is_missing() -> None:
+    """Extraction can fail for one crop. The table must still register, or a
+    chunk would lose both its rows and the fact that it has a table."""
+    chunk = _Element("CompositeElement", "Q4 revenue", _Meta(orig_elements=[_table_element(None)]))
+
+    parts = separator.separate(chunk)
+
+    assert len(parts.tables) == 1
+    assert parts.tables[0].image is None
+    assert parts.has_table is True
+
+
+def test_a_table_crop_is_not_counted_as_an_image() -> None:
+    """Table crops ride on ChunkTable, never in `images`. If they leaked into
+    `images`, `has_image` and `content_types` would misreport the chunk -- and
+    the search_tsv CASE keys off exactly those flags."""
+    import base64
+
+    chunk = _Element(
+        "CompositeElement",
+        "Q4 revenue",
+        _Meta(orig_elements=[_table_element(base64.b64encode(b"jpeg").decode())]),
+    )
+
+    parts = separator.separate(chunk)
+
+    assert parts.has_image is False
+    assert parts.images == []
+    assert parts.content_types == ["text", "table"]
+
+
+async def test_parser_asks_unstructured_for_table_crops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without "Table" in extract_image_block_types no table crop exists at
+    all, and every downstream fix becomes dead code."""
+    seen: dict[str, Any] = {}
+
+    def record(**kwargs: Any) -> list[Any]:
+        seen.update(kwargs)
+        return []
+
+    monkeypatch.setattr(parser, "partition_pdf", record)
+
+    await parser.parse_pdf("whatever.pdf")
+
+    assert seen["extract_image_block_types"] == ["Image", "Table"]
+    assert seen["extract_image_block_to_payload"] is True
+    assert seen["infer_table_structure"] is True
+    assert seen["languages"] == ["eng"]
+
+
+async def test_the_enrichment_call_shows_the_model_every_crop() -> None:
+    """The vision model cannot transcribe a table it was never shown. This is
+    the call that used to send only scrambled text and an empty-body table."""
+    captured: list[Any] = []
+
+    class Recorder:
+        def with_structured_output(self, _schema: object) -> Any:
+            return self
+
+        async def ainvoke(self, messages: list[Any]) -> Any:
+            captured.append(messages)
+            return enricher.Enrichment(description="d", markdown_tables=["| a |"])
+
+    parts = _parts_with_table()
+    await enricher.enrich_all(Recorder(), [parts])  # type: ignore[arg-type]
+
+    content = captured[0][0].content
+    images = [part for part in content if part.get("type") == "image_url"]
+    # One for the figure, one for the table crop.
+    assert len(images) == 2
+    assert any("Table (HTML, parser's guess)" in part.get("text", "") for part in content)
+
+
+async def test_a_table_is_transcribed_into_markdown() -> None:
+    """The transcription, not the prose, is what lets the model read a cell."""
+
+    class Model:
+        def with_structured_output(self, _schema: object) -> Any:
+            return self
+
+        async def ainvoke(self, _messages: object) -> Any:
+            return enricher.Enrichment(
+                description="Revenue by region.",
+                markdown_tables=["| Region | Rev |\n| --- | --- |\n| APAC | 7.8 |", "  "],
+            )
+
+    result = await enricher.enrich_all(Model(), [_parts_with_table()])  # type: ignore[arg-type]
+
+    assert result[0].description == "Revenue by region."
+    # The blank entry is dropped, so an empty table never reaches the prompt.
+    assert result[0].markdown_tables == ["| Region | Rev |\n| --- | --- |\n| APAC | 7.8 |"]
+
+
+async def test_a_refused_schema_still_yields_a_description() -> None:
+    """Structured output is the part a provider is most likely to reject. The
+    description matters more than the transcription, so it must survive."""
+
+    class RefusesSchema:
+        def with_structured_output(self, _schema: object) -> Any:
+            raise RuntimeError("response_format unsupported")
+
+        async def ainvoke(self, _messages: object) -> Any:
+            class Response:
+                text = "Plain prose description."
+
+            return Response()
+
+    result = await enricher.enrich_all(RefusesSchema(), [_parts_with_table()])  # type: ignore[arg-type]
+
+    assert result[0].description == "Plain prose description."
+    assert result[0].markdown_tables == []
+
+
+def test_the_fallback_recovers_words_with_ocr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without this the fallback embeds "[Contains 1 image(s)]" and nothing
+    else searchable, so a figure-only chunk becomes unreachable."""
+    monkeypatch.setattr(enricher, "ocr_image", lambda image: f"ocr:{image.data.decode()}")
+
+    text = enricher.fallback_text(_parts_with_table())
+
+    assert "ocr:x" in text
+    assert "ocr:t" in text
+    assert "[Contains 1 image(s)]" in text
+
+
+def test_the_fallback_survives_ocr_being_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OCR is a fallback within a fallback. It must never fail a document."""
+
+    def explode(*_args: object, **_kwargs: object) -> None:
+        raise OSError("tesseract is not installed")
+
+    monkeypatch.setattr(subprocess, "run", explode)
+
+    text = enricher.fallback_text(_parts_with_table())
+
+    assert "[Contains 1 table(s)]" in text

@@ -140,6 +140,11 @@ class Settings(BaseSettings):
     #: Image elements at all; "fast" is text-only and would make the whole
     #: enrichment path dead code.
     UNSTRUCTURED_STRATEGY: Literal["hi_res", "fast"] = "hi_res"
+    #: Tesseract language codes for OCR, in preference order. Stated here
+    #: rather than left to the library default so a scanned page reads the
+    #: same on every machine. Each code needs the matching tesseract language
+    #: pack installed, so adding one is an operator decision.
+    OCR_LANGUAGES: list[str] = ["eng"]
     CHUNK_MAX_CHARACTERS: int = 3000
     CHUNK_NEW_AFTER_N_CHARS: int = 2400
     CHUNK_COMBINE_TEXT_UNDER_N_CHARS: int = 500
