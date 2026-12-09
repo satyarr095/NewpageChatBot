@@ -25,7 +25,39 @@ npm run preview   # serve the built bundle
 npm run lint      # eslint
 npm run typecheck # tsc --noEmit on its own
 npm run format    # prettier --write
+npm test          # vitest run -- unit tests for the refresh pipeline
+npm run test:coverage
 ```
+
+### What the tests cover, and why only that
+
+`src/lib/apiClient.test.ts` tests one module: the refresh pipeline. That is
+deliberate. It is the only part of this frontend whose failures are
+intermittent, timing-dependent and nearly impossible to reproduce by hand —
+and getting it wrong logs users out for real, because the server rotates
+refresh tokens and revokes the whole session family when one is replayed.
+
+Eight tests, each asserting **call counts** on a recording `fetch` stub rather
+than merely that requests resolved: single-flight collapsing, the StrictMode
+double-invoke shape, the latch resetting afterwards, token clearing on a failed
+refresh, the one-retry cap, body re-serialisation on retry, no recursion from
+`/auth/refresh`, and no refresh on the login/signup/refresh handshake paths.
+
+The suite was mutation-checked — each guard was deliberately broken to confirm
+the matching test goes red:
+
+| Mutation                                      | Tests that fail                                         |
+| --------------------------------------------- | ------------------------------------------------------- |
+| latch replaced with `return performRefresh()` | single-flight, StrictMode shape, failed-refresh waiters |
+| `.finally()` reset removed                    | latch resets                                            |
+| one-retry `if` turned into a loop             | retry cap                                               |
+| retry sends no body                           | body re-serialisation                                   |
+| `NO_REFRESH_PATHS` emptied                    | handshake paths                                         |
+
+Component and end-to-end tests are intentionally absent for phase 1. The UI is
+two pages verified by hand against the live backend; a render test asserting a
+heading exists would cost setup and catch nothing. Revisit when there is a RAG
+UI worth exercising.
 
 ## The proxy assumption
 

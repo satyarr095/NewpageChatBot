@@ -256,7 +256,7 @@ export function refreshOnce(): Promise<RefreshResult | null> {
 // Request pipeline
 // ---------------------------------------------------------------------------
 
-interface RequestOptions {
+export interface RequestOptions {
   method?: "GET" | "POST";
   body?: unknown;
   /** Send the bearer token, and refresh-and-retry once on a 401. */
@@ -267,7 +267,13 @@ interface RequestOptions {
 const SESSION_EXPIRED = (): ApiError =>
   new ApiError(401, "session_expired", "Your session has expired. Please sign in again.");
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+/**
+ * Exported so the retry pipeline can be tested directly with an authenticated
+ * POST. The `api` object below has no such endpoint yet (`/auth/me` is the
+ * only authenticated call and it is a GET), so body re-serialisation on retry
+ * is otherwise unreachable from a test. Phase 2 will use this directly.
+ */
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = "GET", body, auth = false, signal } = options;
 
   const send = async (token: string | null): Promise<Response> => {
