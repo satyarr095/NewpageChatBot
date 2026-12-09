@@ -1,18 +1,24 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../auth/useAuth";
+import { CreateProjectModal } from "../components/projects/CreateProjectModal";
+import { ProjectCard } from "../components/projects/ProjectCard";
+import { Alert } from "../components/ui/Alert";
 import { Button } from "../components/ui/Button";
+import { Spinner } from "../components/ui/Spinner";
+import { api } from "../lib/apiClient";
+import { toFormError } from "../lib/formErrors";
+import type { ProjectResponse } from "../types/api";
 
-function formatTimestamp(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
-    parsed,
-  );
-}
+type LoadState = "loading" | "ready" | "error";
 
 export function DashboardPage() {
   const { user, logout } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
+  const [projects, setProjects] = useState<ProjectResponse[]>([]);
+  const [state, setState] = useState<LoadState>("loading");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
 
   const handleLogout = (): void => {
     setSigningOut(true);
@@ -21,19 +27,45 @@ export function DashboardPage() {
     });
   };
 
-  const rows: { label: string; value: string }[] = user
-    ? [
-        { label: "Email", value: user.email },
-        { label: "User ID", value: String(user.id) },
-        { label: "Status", value: user.is_active ? "Active" : "Inactive" },
-        { label: "Member since", value: formatTimestamp(user.created_at) },
-      ]
-    : [];
+  useEffect(() => {
+    // React 19 StrictMode double-invokes mount effects in development. Without
+    // the abort this fires two /projects requests and the slower response can
+    // land after the component has moved on, writing stale state.
+    const controller = new AbortController();
+
+    // No setState before the request: the initial state is already "loading",
+    // and the retry handler resets it. Setting it here as well would schedule
+    // a render the effect does not need (and eslint's cascading-render rule
+    // correctly objects).
+    api.projects
+      .list(controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setProjects(result);
+        setState("ready");
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setLoadError(toFormError(error).message ?? "Could not load your projects.");
+        setState("error");
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [reloadToken]);
+
+  const handleCreated = useCallback((project: ProjectResponse): void => {
+    // The POST returns the full row, so prepend it rather than refetching:
+    // the list is newest-first, so position 0 is already correct.
+    setProjects((current) => [project, ...current]);
+    setModalOpen(false);
+  }, []);
 
   return (
     <div className="min-h-screen bg-bg">
       <header className="border-b border-border bg-surface">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-8">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-8">
           <div className="flex items-center gap-2.5">
             <span
               aria-hidden="true"
@@ -58,32 +90,79 @@ export function DashboardPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
-        <h1 className="animate-fade-up text-2xl font-semibold tracking-tight text-text">
-          You are signed in
-        </h1>
-        <p className="mt-2 text-sm text-text-muted sm:hidden">{user?.email ?? ""}</p>
+      <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight text-text">Projects</h1>
+          {/* The only action on this page, by design. */}
+          <Button
+            onClick={() => {
+              setModalOpen(true);
+            }}
+          >
+            Create Project
+          </Button>
+        </div>
 
-        <section className="animate-fade-up mt-6 rounded-2xl border border-border bg-surface p-6 shadow-sm">
-          <h2 className="text-sm font-semibold tracking-wide text-text-muted uppercase">Account</h2>
-          <dl className="mt-4 divide-y divide-border">
-            {rows.map((row) => (
-              <div key={row.label} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
-                <dt className="text-text-muted">{row.label}</dt>
-                <dd className="font-medium break-all text-text">{row.value}</dd>
-              </div>
+        {state === "loading" ? (
+          <div className="mt-10 flex items-center gap-2.5 text-sm text-text-muted">
+            <Spinner />
+            Loading your projects…
+          </div>
+        ) : null}
+
+        {state === "error" ? (
+          <div className="mt-8">
+            <Alert>{loadError}</Alert>
+            <Button
+              variant="secondary"
+              className="mt-4"
+              onClick={() => {
+                setState("loading");
+                setLoadError(null);
+                setReloadToken((n) => n + 1);
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : null}
+
+        {state === "ready" && projects.length === 0 ? (
+          <div className="animate-fade-up mt-8 rounded-2xl border border-dashed border-border p-10 text-center">
+            <h2 className="font-semibold text-text">No projects yet</h2>
+            <p className="mx-auto mt-1.5 max-w-sm text-sm text-text-muted">
+              Create your first project to get started. Each one keeps its own documents and
+              conversations.
+            </p>
+            <Button
+              className="mt-5"
+              onClick={() => {
+                setModalOpen(true);
+              }}
+            >
+              Create Project
+            </Button>
+          </div>
+        ) : null}
+
+        {state === "ready" && projects.length > 0 ? (
+          <ul className="animate-fade-up mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {projects.map((project) => (
+              <li key={project.id}>
+                <ProjectCard project={project} />
+              </li>
             ))}
-          </dl>
-        </section>
-
-        <section className="mt-6 rounded-2xl border border-dashed border-border p-6">
-          <h2 className="text-sm font-semibold text-text">What is next</h2>
-          <p className="mt-2 text-sm text-text-muted">
-            This phase covers accounts and sign-in only. Document upload, retrieval and chat arrive
-            in the next slice.
-          </p>
-        </section>
+          </ul>
+        ) : null}
       </main>
+
+      <CreateProjectModal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+        }}
+        onCreated={handleCreated}
+      />
     </div>
   );
 }

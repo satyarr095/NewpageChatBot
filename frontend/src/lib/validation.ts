@@ -96,3 +96,27 @@ export function scorePassword(value: string): PasswordStrength {
 
   return { score, label: STRENGTH_LABELS[score], suggestion };
 }
+
+/** Mirrors the server's `projects.name` column and schema validator. */
+export const PROJECT_NAME_MAX_LENGTH = 120;
+export const PROJECT_DESCRIPTION_MAX_LENGTH = 2000;
+
+/**
+ * Trims before measuring, exactly as the server does — otherwise a name of
+ * spaces passes here and comes back as a 422, which reads as a bug to the user.
+ */
+export function validateProjectName(value: string): string | null {
+  const name = value.trim();
+  if (name === "") return "Enter a project name.";
+  if (name.length > PROJECT_NAME_MAX_LENGTH) {
+    return `Use ${String(PROJECT_NAME_MAX_LENGTH)} characters or fewer.`;
+  }
+  return null;
+}
+
+export function validateProjectDescription(value: string): string | null {
+  if (value.trim().length > PROJECT_DESCRIPTION_MAX_LENGTH) {
+    return `Use ${String(PROJECT_DESCRIPTION_MAX_LENGTH)} characters or fewer.`;
+  }
+  return null;
+}

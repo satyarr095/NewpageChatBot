@@ -1,4 +1,4 @@
-import type { FieldError, TokenResponse, UserResponse } from "../types/api";
+import type { FieldError, ProjectResponse, TokenResponse, UserResponse } from "../types/api";
 
 /**
  * Thin fetch wrapper for the auth API.
@@ -363,5 +363,38 @@ export const api = {
       auth: true,
       ...(signal !== undefined ? { signal } : {}),
     });
+  },
+
+  /**
+   * All three are authenticated, so they inherit the single-flight refresh and
+   * the one-shot retry above for free. `create` is the app's first
+   * authenticated POST, making it the first production caller to exercise the
+   * retry's body re-serialisation.
+   *
+   * There is no `userId` parameter anywhere here by design: the server reads
+   * the owner from the access token, so the client cannot name one.
+   */
+  projects: {
+    list(signal?: AbortSignal): Promise<ProjectResponse[]> {
+      return request<ProjectResponse[]>("/projects", {
+        auth: true,
+        ...(signal !== undefined ? { signal } : {}),
+      });
+    },
+
+    create(name: string, description: string | null): Promise<ProjectResponse> {
+      return request<ProjectResponse>("/projects", {
+        method: "POST",
+        auth: true,
+        body: { name, description },
+      });
+    },
+
+    get(projectId: string, signal?: AbortSignal): Promise<ProjectResponse> {
+      return request<ProjectResponse>(`/projects/${encodeURIComponent(projectId)}`, {
+        auth: true,
+        ...(signal !== undefined ? { signal } : {}),
+      });
+    },
   },
 };

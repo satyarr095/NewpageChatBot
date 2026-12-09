@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.errors import InvalidToken
 from app.models.user import User
 from app.services.auth import AuthService
+from app.services.project import ProjectService
 
 #: auto_error=False so a missing header raises our own InvalidToken through the
 #: shared error envelope, rather than FastAPI's differently-shaped 403.
@@ -32,6 +33,13 @@ async def get_auth_service(session: DbSession) -> AuthService:
 
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+
+
+async def get_project_service(session: DbSession) -> ProjectService:
+    return ProjectService(session)
+
+
+ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
 
 
 async def get_current_user(

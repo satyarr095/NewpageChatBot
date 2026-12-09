@@ -27,3 +27,14 @@ export interface FieldError {
   message: string;
   code?: string;
 }
+
+/**
+ * `GET/POST /projects`. No `user_id`: the server never echoes the owner back,
+ * so there is nothing here for client code to start trusting as an owner.
+ */
+export interface ProjectResponse {
+  id: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+}

@@ -101,6 +101,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_LOGIN: str = "5/minute"
     RATE_LIMIT_SIGNUP: str = "3/minute"
     RATE_LIMIT_REFRESH: str = "10/minute"
+    RATE_LIMIT_PROJECT_CREATE: str = "30/minute"
 
     # -- Logging ------------------------------------------------------------
     LOG_LEVEL: str = "INFO"

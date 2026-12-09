@@ -6,7 +6,8 @@ is absent from the metadata and autogenerate will cheerfully emit a migration
 that DROPS its table.
 """
 
+from app.models.project import Project
 from app.models.session import REVOKE_REASONS, UserSession
 from app.models.user import User
 
-__all__ = ["REVOKE_REASONS", "User", "UserSession"]
+__all__ = ["REVOKE_REASONS", "Project", "User", "UserSession"]
