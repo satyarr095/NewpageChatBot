@@ -22,6 +22,10 @@ interface RecordedCall {
   method: string;
   authorization: string | null;
   body: string | null;
+  /** Null when the caller let the browser set it, as FormData requires. */
+  contentType: string | null;
+  /** The exact FormData instance handed to fetch, when there was one. */
+  formData: FormData | null;
 }
 
 /** A fetch stub that routes on path and records everything it was sent. */
@@ -51,6 +55,8 @@ class FetchHarness {
         method: init?.method ?? "GET",
         authorization: headers.get("Authorization"),
         body: typeof init?.body === "string" ? init.body : null,
+        contentType: headers.get("Content-Type"),
+        formData: init?.body instanceof FormData ? init.body : null,
       };
       this.calls.push(call);
 
@@ -288,5 +294,51 @@ describe("no recursion", () => {
 
     expect(http.countOf("/auth/refresh")).toBe(0);
     expect(http.countOf("/auth/login")).toBe(1);
+  });
+});
+
+describe("FormData uploads", () => {
+  const pdf = (name: string): File =>
+    new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], name, {
+      type: "application/pdf",
+    });
+
+  it("sends FormData untouched and lets the browser set Content-Type", async () => {
+    http.on("/projects/p1/documents", () => json(202, []));
+    client.setAccessToken("fresh");
+
+    await client.api.documents.upload("p1", [pdf("a.pdf"), pdf("b.pdf")]);
+
+    const [call] = http.callsTo("/projects/p1/documents");
+    // If we set Content-Type ourselves the multipart boundary is missing and
+    // the server cannot parse the body, so its absence is the assertion.
+    expect(call.contentType).toBeNull();
+    expect(call.formData).toBeInstanceOf(FormData);
+    expect(call.body).toBeNull();
+    expect(call.formData?.getAll("files")).toHaveLength(2);
+  });
+
+  it("resends the same FormData after refreshing on a 401", async () => {
+    http
+      .on("/projects/p1/documents", (call) =>
+        call.authorization === "Bearer fresh" ? json(202, []) : unauthorized(),
+      )
+      .on("/auth/refresh", () => json(200, tokens("fresh")));
+
+    client.setAccessToken("stale");
+
+    await client.api.documents.upload("p1", [pdf("a.pdf")]);
+
+    const calls = http.callsTo("/projects/p1/documents");
+    expect(calls).toHaveLength(2);
+    expect(http.countOf("/auth/refresh")).toBe(1);
+
+    // The retry must carry the files, not an empty or consumed body. A stream
+    // body would be exhausted by the first attempt; FormData is re-readable,
+    // which is why the retry can reuse the very same object.
+    expect(calls[1].contentType).toBeNull();
+    expect(calls[1].formData?.getAll("files")).toHaveLength(1);
+    expect((calls[1].formData?.getAll("files")[0] as File).name).toBe("a.pdf");
+    expect(calls[1].formData).toBe(calls[0].formData);
   });
 });

@@ -20,9 +20,11 @@ export default defineConfig({
       "/api": {
         target: "http://127.0.0.1:8000",
         // Keep the Host header as localhost:5173 so cookies stay host-only
-        // for the origin the browser actually uses.
+        // for the origin the browser actually uses. It also keeps the Origin
+        // header at the app's own origin, which the chat socket checks by
+        // hand -- CORS middleware does not run for WebSockets.
         changeOrigin: false,
-        ws: false,
+        ws: true,
       },
     },
   },

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, Request, Response, status
@@ -20,7 +21,22 @@ RefreshCookie = Annotated[str | None, Cookie(alias=settings.REFRESH_COOKIE_NAME)
 
 
 def _client_ip(request: Request) -> str | None:
-    return request.client.host if request.client else None
+    """The peer address, or None when it is not one.
+
+    `request.client.host` is not guaranteed to be an IP. A Unix-socket
+    upstream reports "unix", an ASGI test client reports "testclient", and
+    some proxy setups report a hostname. That value lands in an INET column,
+    where anything else is rejected and takes the whole request down with it.
+
+    This field exists for an audit trail, so an unparseable value is worth
+    dropping, never worth failing a login over.
+    """
+    if request.client is None:
+        return None
+    try:
+        return str(ipaddress.ip_address(request.client.host))
+    except ValueError:
+        return None
 
 
 def _user_agent(request: Request) -> str | None:

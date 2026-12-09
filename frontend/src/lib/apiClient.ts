@@ -1,4 +1,13 @@
-import type { FieldError, TokenResponse, UserResponse } from "../types/api";
+import type {
+  ChatMessage,
+  ChatSession,
+  ChunkDetail,
+  DocumentResponse,
+  FieldError,
+  ProjectResponse,
+  TokenResponse,
+  UserResponse,
+} from "../types/api";
 
 /**
  * Thin fetch wrapper for the auth API.
@@ -257,7 +266,7 @@ export function refreshOnce(): Promise<RefreshResult | null> {
 // ---------------------------------------------------------------------------
 
 export interface RequestOptions {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "DELETE";
   body?: unknown;
   /** Send the bearer token, and refresh-and-retry once on a 401. */
   auth?: boolean;
@@ -276,9 +285,15 @@ const SESSION_EXPIRED = (): ApiError =>
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = "GET", body, auth = false, signal } = options;
 
+  // FormData must be handed to fetch untouched. Serialising it would destroy
+  // the files, and setting Content-Type ourselves would omit the multipart
+  // boundary the browser generates - the request then fails to parse server
+  // side with an error that points at the server, not at this line.
+  const isFormData = body instanceof FormData;
+
   const send = async (token: string | null): Promise<Response> => {
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (body !== undefined && !isFormData) headers["Content-Type"] = "application/json";
     if (token !== null) headers.Authorization = `Bearer ${token}`;
 
     try {
@@ -286,7 +301,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         method,
         credentials: "include", // the refresh cookie must travel with every call
         headers,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        // A FormData instance is re-readable, so the one-shot retry below can
+        // resend this exact object after a refresh.
+        ...(body !== undefined ? { body: isFormData ? body : JSON.stringify(body) } : {}),
         ...(signal !== undefined ? { signal } : {}),
       });
     } catch (cause) {
@@ -363,5 +380,88 @@ export const api = {
       auth: true,
       ...(signal !== undefined ? { signal } : {}),
     });
+  },
+
+  /**
+   * All three are authenticated, so they inherit the single-flight refresh and
+   * the one-shot retry above for free. `create` is the app's first
+   * authenticated POST, making it the first production caller to exercise the
+   * retry's body re-serialisation.
+   *
+   * There is no `userId` parameter anywhere here by design: the server reads
+   * the owner from the access token, so the client cannot name one.
+   */
+  projects: {
+    list(signal?: AbortSignal): Promise<ProjectResponse[]> {
+      return request<ProjectResponse[]>("/projects", {
+        auth: true,
+        ...(signal !== undefined ? { signal } : {}),
+      });
+    },
+
+    create(name: string, description: string | null): Promise<ProjectResponse> {
+      return request<ProjectResponse>("/projects", {
+        method: "POST",
+        auth: true,
+        body: { name, description },
+      });
+    },
+
+    get(projectId: string, signal?: AbortSignal): Promise<ProjectResponse> {
+      return request<ProjectResponse>(`/projects/${encodeURIComponent(projectId)}`, {
+        auth: true,
+        ...(signal !== undefined ? { signal } : {}),
+      });
+    },
+  },
+
+  documents: {
+    /** 202: the rows exist, the parsing has only been queued. */
+    upload(projectId: string, files: File[]): Promise<DocumentResponse[]> {
+      const form = new FormData();
+      for (const file of files) form.append("files", file);
+      return request<DocumentResponse[]>(`/projects/${encodeURIComponent(projectId)}/documents`, {
+        method: "POST",
+        auth: true,
+        body: form,
+      });
+    },
+
+    list(projectId: string, signal?: AbortSignal): Promise<DocumentResponse[]> {
+      return request<DocumentResponse[]>(`/projects/${encodeURIComponent(projectId)}/documents`, {
+        auth: true,
+        ...(signal !== undefined ? { signal } : {}),
+      });
+    },
+  },
+
+  chat: {
+    sessions(projectId: string, signal?: AbortSignal): Promise<ChatSession[]> {
+      return request<ChatSession[]>(`/projects/${encodeURIComponent(projectId)}/chat/sessions`, {
+        auth: true,
+        ...(signal !== undefined ? { signal } : {}),
+      });
+    },
+
+    messages(projectId: string, sessionId: string, signal?: AbortSignal): Promise<ChatMessage[]> {
+      return request<ChatMessage[]>(
+        `/projects/${encodeURIComponent(projectId)}/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
+        { auth: true, ...(signal !== undefined ? { signal } : {}) },
+      );
+    },
+
+    deleteSession(projectId: string, sessionId: string): Promise<void> {
+      return request<void>(
+        `/projects/${encodeURIComponent(projectId)}/chat/sessions/${encodeURIComponent(sessionId)}`,
+        { method: "DELETE", auth: true },
+      );
+    },
+
+    chunk(projectId: string, chunkId: string, signal?: AbortSignal): Promise<ChunkDetail> {
+      return request<ChunkDetail>(
+        `/projects/${encodeURIComponent(projectId)}/chunks/${encodeURIComponent(chunkId)}`,
+        { auth: true, ...(signal !== undefined ? { signal } : {}) },
+      );
+    },
   },
 };

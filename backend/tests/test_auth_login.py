@@ -7,6 +7,7 @@ from app.models.user import User
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 PW = "correct-horse-battery-staple"
 EMAIL = "login@example.com"
@@ -138,3 +139,48 @@ async def test_refresh_token_is_rejected_as_an_access_token(client: AsyncClient,
     refresh = client.cookies[settings.REFRESH_COOKIE_NAME]
     r = await client.get(f"{api}/auth/me", headers={"Authorization": f"Bearer {refresh}"})
     assert r.status_code == 401
+
+
+async def test_login_survives_a_non_ip_client_host(clean_db: None) -> None:
+    """`request.client.host` is not guaranteed to be an IP address.
+
+    Behind a Unix-socket upstream, some proxy configurations, or an ASGI test
+    client, Starlette reports a name rather than an address. That value went
+    straight into an INET column, so asyncpg rejected the insert and login
+    returned 500 -- a whole endpoint failing over a field that exists only for
+    an audit trail.
+
+    The transport is given a non-IP peer here rather than patching the helper,
+    so the test exercises the same path a real proxy would.
+    """
+    from app.main import create_app
+    from httpx import ASGITransport
+
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app, client=("unix", 0))
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            api = settings.API_V1_PREFIX
+            await _signup(ac, api, "nonip@example.com")
+            r = await ac.post(
+                f"{api}/auth/login", json={"email": "nonip@example.com", "password": PW}
+            )
+            assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
+            assert "access_token" in r.json()
+
+
+def test_a_real_client_ip_is_still_recorded() -> None:
+    """Dropping unparseable hosts must not mean dropping every host: the
+    audit trail is the whole reason the column exists."""
+    from app.api.v1.auth import _client_ip
+
+    def peer(host: str | None) -> Request:
+        scope: dict[str, object] = {"type": "http"}
+        if host is not None:
+            scope["client"] = (host, 1234)
+        return Request(scope)
+
+    assert _client_ip(peer("203.0.113.7")) == "203.0.113.7"
+    assert _client_ip(peer("::1")) == "::1"
+    assert _client_ip(peer("unix")) is None
+    assert _client_ip(peer(None)) is None

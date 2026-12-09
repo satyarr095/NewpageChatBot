@@ -70,6 +70,20 @@ class InvalidRefreshToken(AppError):
     message = "Your session has expired. Please sign in again."
 
 
+class ProjectNotFound(AppError):
+    """Raised for a project that is missing *or* owned by someone else.
+
+    The two cases are deliberately indistinguishable. Returning 403 for
+    "exists but not yours" would confirm that a given id is a real project,
+    turning the endpoint into an existence oracle for other users' data. Same
+    reasoning as the byte-identical 401s on login.
+    """
+
+    status_code = status.HTTP_404_NOT_FOUND
+    code = "project_not_found"
+    message = "Project not found."
+
+
 class RateLimited(AppError):
     status_code = status.HTTP_429_TOO_MANY_REQUESTS
     code = "rate_limited"

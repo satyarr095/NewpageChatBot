@@ -101,6 +101,94 @@ class Settings(BaseSettings):
     RATE_LIMIT_LOGIN: str = "5/minute"
     RATE_LIMIT_SIGNUP: str = "3/minute"
     RATE_LIMIT_REFRESH: str = "10/minute"
+    RATE_LIMIT_PROJECT_CREATE: str = "30/minute"
+    RATE_LIMIT_DOCUMENT_UPLOAD: str = "10/minute"
+
+    # -- Ingestion ----------------------------------------------------------
+    #: Optional on purpose, and deliberately NOT covered by
+    #: _secret_must_be_strong: the app must boot without it so the rest of the
+    #: product keeps working. Ingestion then fails per-document with a clear
+    #: `error` on the row rather than taking the whole service down.
+    #: Enrichment (multimodal description) runs on xAI/Grok.
+    XAI_API_KEY: SecretStr | None = None
+    XAI_BASE_URL: str = "https://api.x.ai/v1"
+
+    #: Embeddings run on OpenAI, deliberately a different provider: xAI
+    #: exposes no embedding model at all (/embedding-models is empty and
+    #: /embeddings 404s for every candidate), verified against the live API.
+    OPENAI_API_KEY: SecretStr | None = None
+
+    #: OpenAI, not xAI -- see OPENAI_API_KEY above. 1536 was confirmed against
+    #: the live endpoint, and EMBEDDING_DIM is duplicated as a literal in the
+    #: ingestion migration, so changing the model means a new revision.
+    EMBEDDING_MODEL: str = "text-embedding-3-small"
+    EMBEDDING_DIM: int = 1536
+
+    ENRICHMENT_ENABLED: bool = True
+    #: Cheapest image-capable Grok model (12500/tok image and text, vs 20000
+    #: for grok-4.5+). The non-reasoning variant is the right one here:
+    #: same price as the reasoning build, but describing a table or chart
+    #: is a captioning task, so reasoning tokens would be paid for nothing.
+    ENRICHMENT_MODEL: str = "grok-4.20-0309-non-reasoning"
+    ENRICHMENT_CONCURRENCY: Annotated[int, Field(ge=1, le=16)] = 4
+
+    UPLOAD_DIR: str = "./data/uploads"
+    INGEST_MAX_FILES: Annotated[int, Field(ge=1)] = 5
+    INGEST_MAX_TOTAL_MB: Annotated[int, Field(ge=1)] = 20
+
+    #: hi_res runs the layout model and OCR, which is what produces Table and
+    #: Image elements at all; "fast" is text-only and would make the whole
+    #: enrichment path dead code.
+    UNSTRUCTURED_STRATEGY: Literal["hi_res", "fast"] = "hi_res"
+    CHUNK_MAX_CHARACTERS: int = 3000
+    CHUNK_NEW_AFTER_N_CHARS: int = 2400
+    CHUNK_COMBINE_TEXT_UNDER_N_CHARS: int = 500
+
+    # -- Retrieval & chat ---------------------------------------------------
+    #: Answer generation. Utility work (condensing a follow-up into a
+    #: standalone query, reranking candidates) runs on the cheaper model:
+    #: both are short, mechanical transforms where the large model buys
+    #: nothing but latency and cost.
+    OPENAI_CHAT_MODEL: str = "gpt-5.4-mini"
+    OPENAI_UTILITY_MODEL: str = "gpt-5.4-nano"
+
+    #: Reasoning models take an effort level instead of a temperature; see
+    #: retrieval.llm.build_chat_model, which is the single place that decides.
+    OPENAI_CHAT_REASONING_EFFORT: str = "low"
+    #: "none", not "minimal": gpt-5.4-nano rejects "minimal" outright with a
+    #: 400 (verified against the live API, which lists none/low/medium/high/
+    #: xhigh). "none" is the lowest it accepts and the right choice for
+    #: condensing and reranking, which are mechanical transforms.
+    OPENAI_UTILITY_REASONING_EFFORT: str = "none"
+
+    #: Applied ONLY to non-reasoning models. Sending it to a reasoning model
+    #: is an API error, not a no-op.
+    CHAT_TEMPERATURE: float = 0.2
+
+    CHAT_MAX_ANSWER_TOKENS: Annotated[int, Field(ge=64, le=4096)] = 1200
+    CHAT_MAX_QUESTION_CHARS: int = 4000
+
+    #: Messages, not exchanges: 6 means three user/assistant pairs.
+    CHAT_HISTORY_TURNS: Annotated[int, Field(ge=0, le=20)] = 6
+    CHAT_HISTORY_MAX_CHARS: int = 6000
+
+    #: Each leg of the hybrid search retrieves its own top-K; RRF then fuses
+    #: the two ranked lists into one.
+    RETRIEVAL_VECTOR_TOP_K: int = 30
+    RETRIEVAL_LEXICAL_TOP_K: int = 30
+    #: The RRF damping constant. Larger flattens the weight of top ranks.
+    RETRIEVAL_RRF_K: int = 60
+    RETRIEVAL_FUSION_TOP_K: int = 20
+
+    RERANKER: Literal["llm", "none"] = "llm"
+    RERANK_TOP_N: int = 6
+    RERANK_MIN_SCORE: Annotated[int, Field(ge=0, le=10)] = 4
+
+    CONTEXT_MAX_CHARS_PER_SOURCE: int = 4000
+    CONTEXT_MAX_CHARS_TOTAL: int = 20000
+
+    CHAT_RATE_LIMIT_PER_MINUTE: int = 20
+    CHAT_WS_AUTH_TIMEOUT_SECONDS: int = 5
 
     # -- Logging ------------------------------------------------------------
     LOG_LEVEL: str = "INFO"
