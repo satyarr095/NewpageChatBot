@@ -16,6 +16,10 @@ dependencies = [
     "pyjwt==2.15.1",
     "structlog==26.1.0",
     "slowapi==0.1.10",
+    "unstructured[pdf]>=0.27.39",
+    "langchain-openai>=1.8.8",
+    "pgvector>=0.5.1",
+    "python-multipart>=0.0.34",
 ]
 
 [dependency-groups]
@@ -72,9 +76,11 @@ ignore = [
 # naming choice for the domain-error hierarchy.
 "app/core/errors.py" = ["N818"]
 "app/core/security.py" = ["N818"]
+"app/ingestion/errors.py" = ["N818"]
 # `from sqlalchemy.dialects.postgresql import UUID as PgUUID` is the standard
 # SQLAlchemy idiom for disambiguating from `uuid.UUID`; N811 misreads it.
 "app/models/*" = ["N811"]
+"app/ingestion/models.py" = ["N811"]
 # S105 flags the literal field name "token_type"; the value is "bearer".
 "app/schemas/auth.py" = ["S105"]
 
@@ -94,7 +100,7 @@ no_implicit_reexport = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["slowapi.*"]
+module = ["slowapi.*", "unstructured.*", "pgvector.*"]
 ignore_missing_imports = true
 
 # ----------------------------------------------------------------------------

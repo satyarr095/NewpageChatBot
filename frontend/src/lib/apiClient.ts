@@ -1,4 +1,10 @@
-import type { FieldError, ProjectResponse, TokenResponse, UserResponse } from "../types/api";
+import type {
+  DocumentResponse,
+  FieldError,
+  ProjectResponse,
+  TokenResponse,
+  UserResponse,
+} from "../types/api";
 
 /**
  * Thin fetch wrapper for the auth API.
@@ -276,9 +282,15 @@ const SESSION_EXPIRED = (): ApiError =>
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = "GET", body, auth = false, signal } = options;
 
+  // FormData must be handed to fetch untouched. Serialising it would destroy
+  // the files, and setting Content-Type ourselves would omit the multipart
+  // boundary the browser generates - the request then fails to parse server
+  // side with an error that points at the server, not at this line.
+  const isFormData = body instanceof FormData;
+
   const send = async (token: string | null): Promise<Response> => {
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (body !== undefined && !isFormData) headers["Content-Type"] = "application/json";
     if (token !== null) headers.Authorization = `Bearer ${token}`;
 
     try {
@@ -286,7 +298,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         method,
         credentials: "include", // the refresh cookie must travel with every call
         headers,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        // A FormData instance is re-readable, so the one-shot retry below can
+        // resend this exact object after a refresh.
+        ...(body !== undefined ? { body: isFormData ? body : JSON.stringify(body) } : {}),
         ...(signal !== undefined ? { signal } : {}),
       });
     } catch (cause) {
@@ -392,6 +406,26 @@ export const api = {
 
     get(projectId: string, signal?: AbortSignal): Promise<ProjectResponse> {
       return request<ProjectResponse>(`/projects/${encodeURIComponent(projectId)}`, {
+        auth: true,
+        ...(signal !== undefined ? { signal } : {}),
+      });
+    },
+  },
+
+  documents: {
+    /** 202: the rows exist, the parsing has only been queued. */
+    upload(projectId: string, files: File[]): Promise<DocumentResponse[]> {
+      const form = new FormData();
+      for (const file of files) form.append("files", file);
+      return request<DocumentResponse[]>(`/projects/${encodeURIComponent(projectId)}/documents`, {
+        method: "POST",
+        auth: true,
+        body: form,
+      });
+    },
+
+    list(projectId: string, signal?: AbortSignal): Promise<DocumentResponse[]> {
+      return request<DocumentResponse[]>(`/projects/${encodeURIComponent(projectId)}/documents`, {
         auth: true,
         ...(signal !== undefined ? { signal } : {}),
       });

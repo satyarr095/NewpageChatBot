@@ -120,3 +120,36 @@ export function validateProjectDescription(value: string): string | null {
   }
   return null;
 }
+
+/** Mirrors INGEST_MAX_FILES / INGEST_MAX_TOTAL_MB on the server. */
+export const PDF_MAX_FILES = 5;
+export const PDF_MAX_TOTAL_MB = 20;
+
+/**
+ * Catches the three rejections the server would return, before spending an
+ * upload on them. The server re-checks all of it -- including the magic bytes,
+ * which a browser cannot see -- so this is courtesy, not enforcement.
+ */
+export function validatePdfFiles(files: File[]): string | null {
+  if (files.length === 0) return "Select at least one PDF.";
+  if (files.length > PDF_MAX_FILES) {
+    return `Select at most ${String(PDF_MAX_FILES)} PDFs.`;
+  }
+  const notPdf = files.find(
+    (file) => file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf"),
+  );
+  if (notPdf !== undefined) return `${notPdf.name} is not a PDF.`;
+
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  if (totalBytes > PDF_MAX_TOTAL_MB * 1024 * 1024) {
+    return `Keep the combined size under ${String(PDF_MAX_TOTAL_MB)} MB.`;
+  }
+  return null;
+}
+
+/** Human-readable file size for the picker list. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${String(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

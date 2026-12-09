@@ -38,3 +38,17 @@ export interface ProjectResponse {
   description: string | null;
   created_at: string;
 }
+
+/** Mirrors the `status` CHECK constraint on the documents table. */
+export type DocumentStatus = "pending" | "processing" | "done" | "failed";
+
+/** `GET/POST /projects/{id}/documents`. No `storage_path`: server-side detail. */
+export interface DocumentResponse {
+  id: string;
+  filename: string;
+  size_bytes: number;
+  status: DocumentStatus;
+  total_chunks: number;
+  error: string | null;
+  created_at: string;
+}

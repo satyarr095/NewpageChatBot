@@ -102,6 +102,47 @@ class Settings(BaseSettings):
     RATE_LIMIT_SIGNUP: str = "3/minute"
     RATE_LIMIT_REFRESH: str = "10/minute"
     RATE_LIMIT_PROJECT_CREATE: str = "30/minute"
+    RATE_LIMIT_DOCUMENT_UPLOAD: str = "10/minute"
+
+    # -- Ingestion ----------------------------------------------------------
+    #: Optional on purpose, and deliberately NOT covered by
+    #: _secret_must_be_strong: the app must boot without it so the rest of the
+    #: product keeps working. Ingestion then fails per-document with a clear
+    #: `error` on the row rather than taking the whole service down.
+    #: Enrichment (multimodal description) runs on xAI/Grok.
+    XAI_API_KEY: SecretStr | None = None
+    XAI_BASE_URL: str = "https://api.x.ai/v1"
+
+    #: Embeddings run on OpenAI, deliberately a different provider: xAI
+    #: exposes no embedding model at all (/embedding-models is empty and
+    #: /embeddings 404s for every candidate), verified against the live API.
+    OPENAI_API_KEY: SecretStr | None = None
+
+    #: OpenAI, not xAI -- see OPENAI_API_KEY above. 1536 was confirmed against
+    #: the live endpoint, and EMBEDDING_DIM is duplicated as a literal in the
+    #: ingestion migration, so changing the model means a new revision.
+    EMBEDDING_MODEL: str = "text-embedding-3-small"
+    EMBEDDING_DIM: int = 1536
+
+    ENRICHMENT_ENABLED: bool = True
+    #: Cheapest image-capable Grok model (12500/tok image and text, vs 20000
+    #: for grok-4.5+). The non-reasoning variant is the right one here:
+    #: same price as the reasoning build, but describing a table or chart
+    #: is a captioning task, so reasoning tokens would be paid for nothing.
+    ENRICHMENT_MODEL: str = "grok-4.20-0309-non-reasoning"
+    ENRICHMENT_CONCURRENCY: Annotated[int, Field(ge=1, le=16)] = 4
+
+    UPLOAD_DIR: str = "./data/uploads"
+    INGEST_MAX_FILES: Annotated[int, Field(ge=1)] = 5
+    INGEST_MAX_TOTAL_MB: Annotated[int, Field(ge=1)] = 20
+
+    #: hi_res runs the layout model and OCR, which is what produces Table and
+    #: Image elements at all; "fast" is text-only and would make the whole
+    #: enrichment path dead code.
+    UNSTRUCTURED_STRATEGY: Literal["hi_res", "fast"] = "hi_res"
+    CHUNK_MAX_CHARACTERS: int = 3000
+    CHUNK_NEW_AFTER_N_CHARS: int = 2400
+    CHUNK_COMBINE_TEXT_UNDER_N_CHARS: int = 500
 
     # -- Logging ------------------------------------------------------------
     LOG_LEVEL: str = "INFO"

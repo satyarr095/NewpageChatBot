@@ -21,6 +21,7 @@ from app.core.logging import configure_logging
 from app.core.middleware import RequestIDMiddleware, SecurityHeadersMiddleware
 from app.core.rate_limit import limiter
 from app.db.session import build_engine, build_sessionmaker
+from app.ingestion.repository import DocumentRepository
 
 log = structlog.get_logger(__name__)
 
@@ -38,6 +39,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # rather than surfacing it as a 500 on the first real request.
     async with engine.connect() as conn:
         await conn.execute(text("SELECT 1"))
+    # A background task does not survive the process. Anything still marked
+    # pending/processing was killed by the last shutdown, so fail it now
+    # rather than leave a row claiming to be working forever.
+    async with app.state.sessionmaker() as session:
+        recovered = await DocumentRepository(session).mark_interrupted()
+        await session.commit()
+    if recovered:
+        log.warning("ingestion_interrupted_documents_failed", count=recovered)
+
     log.info("startup_complete", environment=cfg.ENVIRONMENT, version=cfg.VERSION)
 
     try:

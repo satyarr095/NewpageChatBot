@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import InvalidToken
+from app.ingestion.service import IngestionService
 from app.models.user import User
 from app.services.auth import AuthService
 from app.services.project import ProjectService
@@ -40,6 +41,13 @@ async def get_project_service(session: DbSession) -> ProjectService:
 
 
 ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
+
+
+async def get_document_service(session: DbSession) -> IngestionService:
+    return IngestionService(session)
+
+
+DocumentServiceDep = Annotated[IngestionService, Depends(get_document_service)]
 
 
 async def get_current_user(

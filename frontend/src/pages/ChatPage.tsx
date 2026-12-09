@@ -4,7 +4,61 @@ import { Alert } from "../components/ui/Alert";
 import { Spinner } from "../components/ui/Spinner";
 import { api } from "../lib/apiClient";
 import { toFormError } from "../lib/formErrors";
-import type { ProjectResponse } from "../types/api";
+import { formatBytes } from "../lib/validation";
+import type { DocumentResponse, DocumentStatus, ProjectResponse } from "../types/api";
+
+/** How often to re-check while anything is still being parsed. */
+const POLL_INTERVAL_MS = 3000;
+
+const STATUS_STYLE: Record<DocumentStatus, string> = {
+  pending: "border-border bg-surface-muted text-text-muted",
+  processing: "border-brand/40 bg-brand/10 text-brand",
+  done: "border-emerald-500/40 bg-emerald-500/10 text-emerald-400",
+  failed: "border-danger/40 bg-danger/10 text-danger",
+};
+
+const STATUS_LABEL: Record<DocumentStatus, string> = {
+  pending: "Queued",
+  processing: "Processing",
+  done: "Ready",
+  failed: "Failed",
+};
+
+function DocumentList({ documents }: { documents: DocumentResponse[] }) {
+  if (documents.length === 0) return null;
+  return (
+    <section className="mb-6 rounded-xl border border-border bg-surface p-4">
+      <h2 className="text-xs font-semibold tracking-wide text-text-muted uppercase">
+        Documents ({documents.length})
+      </h2>
+      <ul className="mt-3 space-y-2">
+        {documents.map((document) => (
+          <li key={document.id} className="text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <span className="truncate text-text">{document.filename}</span>
+              <span className="flex shrink-0 items-center gap-2">
+                <span className="text-xs text-text-muted">
+                  {formatBytes(document.size_bytes)}
+                  {document.status === "done" && document.total_chunks > 0
+                    ? ` · ${String(document.total_chunks)} ${document.total_chunks === 1 ? "chunk" : "chunks"}`
+                    : ""}
+                </span>
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[document.status]}`}
+                >
+                  {STATUS_LABEL[document.status]}
+                </span>
+              </span>
+            </div>
+            {document.status === "failed" && document.error !== null ? (
+              <p className="mt-1 text-xs break-words text-danger">{document.error}</p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 /**
  * A placeholder conversation, hardcoded.
@@ -20,12 +74,13 @@ const SAMPLE_MESSAGES: { from: "user" | "bot"; text: string }[] = [
     text: "Nothing yet — this is a sample conversation. Once retrieval is wired up, answers here will cite the documents you upload to this project.",
   },
   { from: "user", text: "When can I upload documents?" },
-  { from: "bot", text: "Document upload and retrieval arrive in the next phase." },
+  { from: "bot", text: "Your PDFs are parsed and indexed already — retrieval is what comes next." },
 ];
 
 export function ChatPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [project, setProject] = useState<ProjectResponse | null>(null);
+  const [documents, setDocuments] = useState<DocumentResponse[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -53,6 +108,37 @@ export function ChatPage() {
       });
 
     return () => {
+      controller.abort();
+    };
+  }, [projectId]);
+
+  useEffect(() => {
+    if (projectId === undefined) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+
+    // A self-rescheduling timeout rather than setInterval: with an interval a
+    // slow response would let requests pile up on top of each other.
+    const tick = async (): Promise<void> => {
+      try {
+        const rows = await api.documents.list(projectId, controller.signal);
+        if (stopped) return;
+        setDocuments(rows);
+        // Stop as soon as nothing is in flight; a new upload remounts this.
+        const working = rows.some((row) => row.status === "pending" || row.status === "processing");
+        if (working) timer = setTimeout(() => void tick(), POLL_INTERVAL_MS);
+      } catch {
+        // A failed poll is not worth surfacing: the next upload or visit
+        // retries, and the page's main content is unaffected.
+      }
+    };
+
+    void tick();
+
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
       controller.abort();
     };
   }, [projectId]);
@@ -95,6 +181,8 @@ export function ChatPage() {
 
         {!loading && error === null ? (
           <>
+            <DocumentList documents={documents} />
+
             <Alert tone="info">
               Sample conversation — chat is not connected yet. Replies below are placeholders.
             </Alert>
