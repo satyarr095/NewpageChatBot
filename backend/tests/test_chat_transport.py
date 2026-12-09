@@ -100,11 +100,11 @@ def _truncate() -> None:
 
 @pytest.fixture
 def tc(_truncate: None) -> Iterator[TestClient]:
-    """`client=` matters: TestClient reports its host as the literal string
-    "testclient", and the login path writes that into an INET column. A real
-    ASGI server always supplies an address, so this restores production-like
-    conditions rather than papering over a defect."""
-    with TestClient(create_app(settings), client=("127.0.0.1", 50000)) as client:
+    """TestClient reports its host as the literal "testclient", which is not
+    an IP. That is left as-is deliberately: `_client_ip` now drops a host it
+    cannot parse, so the default exercises the same path a Unix-socket
+    upstream would."""
+    with TestClient(create_app(settings)) as client:
         yield client
 
 
