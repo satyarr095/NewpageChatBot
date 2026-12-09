@@ -653,3 +653,84 @@ def test_a_table_description_is_not_labelled_as_a_figure() -> None:
 
     assert "Table description (generated from the page image" in built.prompt_block
     assert "Figure description" not in built.prompt_block
+
+
+async def test_the_drawer_payload_carries_the_transcribed_table(
+    db_session: AsyncSession,
+) -> None:
+    """The drawer renders tables_markdown in preference to tables_html. If the
+    service stopped reading it from meta, the drawer would silently fall back
+    to the parser's husk -- a header with no rows, which is the empty table
+    users were seeing."""
+    from app.retrieval.service import ChatService
+
+    pid = await _project(db_session, "DrawerPayload")
+    document = Document(
+        project_id=pid,
+        filename="drawer.pdf",
+        storage_path=f"{pid}/drawer.pdf",
+        size_bytes=10,
+        status="done",
+    )
+    db_session.add(document)
+    await db_session.flush()
+    chunk = DocumentChunk(
+        document_id=document.id,
+        project_id=pid,
+        chunk_index=0,
+        content="Table 2 shows revenue.",
+        embedding_text="A table of revenue by region.",
+        content_types=["text", "table"],
+        has_table=True,
+        page_numbers=[2],
+        meta={
+            "tables_html": [
+                "<table><thead><tr><th>Revenue</th></tr></thead><tbody></tbody></table>"
+            ],
+            "tables_markdown": ["| Region | Revenue |\n| --- | --- |\n| APAC | 7.8 |"],
+        },
+        embedding=_vec(0.3),
+    )
+    db_session.add(chunk)
+    await db_session.commit()
+
+    payload = await ChatService(db_session).get_chunk(project_id=pid, chunk_id=chunk.id)
+
+    assert payload.tables_markdown == ["| Region | Revenue |\n| --- | --- |\n| APAC | 7.8 |"]
+    # The husk is still carried, as the fallback for older rows.
+    assert payload.tables_html and "<tbody></tbody>" in payload.tables_html[0]
+
+
+async def test_the_drawer_payload_tolerates_a_chunk_without_transcription(
+    db_session: AsyncSession,
+) -> None:
+    """Rows ingested before transcription existed have no such key in meta."""
+    from app.retrieval.service import ChatService
+
+    pid = await _project(db_session, "DrawerLegacy")
+    document = Document(
+        project_id=pid,
+        filename="legacy.pdf",
+        storage_path=f"{pid}/legacy.pdf",
+        size_bytes=10,
+        status="done",
+    )
+    db_session.add(document)
+    await db_session.flush()
+    chunk = DocumentChunk(
+        document_id=document.id,
+        project_id=pid,
+        chunk_index=0,
+        content="Older chunk.",
+        embedding_text="Older chunk.",
+        content_types=["text"],
+        page_numbers=[1],
+        meta={"tables_html": []},
+        embedding=_vec(0.4),
+    )
+    db_session.add(chunk)
+    await db_session.commit()
+
+    payload = await ChatService(db_session).get_chunk(project_id=pid, chunk_id=chunk.id)
+
+    assert payload.tables_markdown == []

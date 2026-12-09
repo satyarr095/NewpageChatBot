@@ -127,6 +127,10 @@ class ChunkRead(BaseModel):
     page_numbers: list[int]
     content: str
     tables_html: list[str]
+    #: Vision transcriptions of this chunk's tables. Preferred over
+    #: ``tables_html`` for display: structure inference routinely returns a
+    #: header with an empty body, which renders as a table with no rows.
+    tables_markdown: list[str] = []
 
 
 # -- Stage events ------------------------------------------------------------

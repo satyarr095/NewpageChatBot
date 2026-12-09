@@ -84,6 +84,7 @@ class ChatService:
             page_numbers=list(chunk.page_numbers or []),
             content=chunk.content,
             tables_html=list((chunk.meta or {}).get("tables_html") or []),
+            tables_markdown=list((chunk.meta or {}).get("tables_markdown") or []),
         )
 
     async def has_ready_document(self, *, project_id: uuid.UUID) -> bool:
