@@ -7,14 +7,17 @@ embeddings and every model call are replaced.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from app.core.config import settings
 from app.main import create_app
+from app.retrieval import ws as ws_module
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import text
@@ -406,3 +409,45 @@ def test_the_chunk_endpoint_never_returns_storage_locations(tc: TestClient) -> N
     assert exposed == {"chunk_id", "filename", "page_numbers", "content", "tables_html"}
     assert "storage_path" not in exposed
     assert "image_paths" not in exposed
+
+
+def test_a_burst_of_questions_is_rate_limited(tc: TestClient) -> None:
+    """The limit is checked before the question is validated, so this costs no
+    model calls -- and that ordering is the point: a flood of junk frames must
+    be cut off just as a flood of real ones is."""
+    token = _signup(tc, "ws-rate@example.com")
+    pid = _project(tc, token)
+
+    codes: list[str] = []
+    with _authed(tc, token, pid) as ws:
+        for i in range(settings.CHAT_RATE_LIMIT_PER_MINUTE + 2):
+            ws.send_json(
+                {"type": "ask", "request_id": f"q{i}", "session_id": None, "content": "   "}
+            )
+            codes.append(ws.receive_json()["code"])
+
+    assert (
+        codes[: settings.CHAT_RATE_LIMIT_PER_MINUTE]
+        == ["invalid_question"] * settings.CHAT_RATE_LIMIT_PER_MINUTE
+    )
+    assert codes[settings.CHAT_RATE_LIMIT_PER_MINUTE] == "rate_limited"
+
+
+def test_a_socket_cannot_outlive_its_token(tc: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A WebSocket can stay open for hours. Re-checking `exp` on every ask is
+    what stops a 15-minute credential from becoming an all-day one."""
+    token = _signup(tc, "ws-expiry@example.com")
+    pid = _project(tc, token)
+
+    with _authed(tc, token, pid) as ws:
+        # Jump past the token's expiry without waiting for it. The real clock
+        # is captured first: a lambda calling time.time() would be calling the
+        # very function being replaced.
+        now = time.time()
+        monkeypatch.setattr(
+            ws_module, "time", SimpleNamespace(time=lambda: now + 3600), raising=True
+        )
+        ws.send_json({"type": "ask", "request_id": "x", "session_id": None, "content": "hi?"})
+        with pytest.raises(WebSocketDisconnect) as caught:
+            ws.receive_json()
+    assert caught.value.code == ws_module.CLOSE_UNAUTHORIZED
