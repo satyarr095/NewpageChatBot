@@ -10,9 +10,12 @@ from app.ingestion.models import Document, DocumentChunk
 from app.models.project import Project
 from app.models.session import REVOKE_REASONS, UserSession
 from app.models.user import User
+from app.retrieval.models import ChatMessage, ChatSession
 
 __all__ = [
     "REVOKE_REASONS",
+    "ChatMessage",
+    "ChatSession",
     "Document",
     "DocumentChunk",
     "Project",

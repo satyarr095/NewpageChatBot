@@ -77,10 +77,12 @@ ignore = [
 "app/core/errors.py" = ["N818"]
 "app/core/security.py" = ["N818"]
 "app/ingestion/errors.py" = ["N818"]
+"app/retrieval/errors.py" = ["N818"]
 # `from sqlalchemy.dialects.postgresql import UUID as PgUUID` is the standard
 # SQLAlchemy idiom for disambiguating from `uuid.UUID`; N811 misreads it.
 "app/models/*" = ["N811"]
 "app/ingestion/models.py" = ["N811"]
+"app/retrieval/models.py" = ["N811"]
 # S105 flags the literal field name "token_type"; the value is "bearer".
 "app/schemas/auth.py" = ["S105"]
 

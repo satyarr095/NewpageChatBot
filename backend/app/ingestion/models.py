@@ -9,6 +9,7 @@ from typing import Any, Literal, get_args
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
     DateTime,
     ForeignKey,
     Index,
@@ -19,7 +20,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -129,6 +130,22 @@ class DocumentChunk(Base):
     #: there on purpose; a migration that reads env vars is not reproducible.
     embedding: Mapped[list[float]] = mapped_column(Vector(settings.EMBEDDING_DIM), nullable=False)
 
+    #: The lexical leg of hybrid search, maintained by Postgres rather than by
+    #: application code, so it can never drift from the row it describes.
+    #: ``embedding_text`` is weighted B and carries the generated table/image
+    #: descriptions, which is what lets keyword search reach a chart.
+    #: ``deferred``: it is a large tsvector that no Python code ever reads.
+    search_tsv: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "setweight(to_tsvector('english', coalesce(content, '')), 'A') || "
+            "setweight(to_tsvector('english', coalesce(embedding_text, '')), 'B')",
+            persisted=True,
+        ),
+        nullable=False,
+        deferred=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -145,6 +162,7 @@ class DocumentChunk(Base):
             postgresql_using="hnsw",
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
+        Index("ix_document_chunks_search_tsv", "search_tsv", postgresql_using="gin"),
     )
 
     def __repr__(self) -> str:

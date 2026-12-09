@@ -144,6 +144,52 @@ class Settings(BaseSettings):
     CHUNK_NEW_AFTER_N_CHARS: int = 2400
     CHUNK_COMBINE_TEXT_UNDER_N_CHARS: int = 500
 
+    # -- Retrieval & chat ---------------------------------------------------
+    #: Answer generation. Utility work (condensing a follow-up into a
+    #: standalone query, reranking candidates) runs on the cheaper model:
+    #: both are short, mechanical transforms where the large model buys
+    #: nothing but latency and cost.
+    OPENAI_CHAT_MODEL: str = "gpt-5.4-mini"
+    OPENAI_UTILITY_MODEL: str = "gpt-5.4-nano"
+
+    #: Reasoning models take an effort level instead of a temperature; see
+    #: retrieval.llm.build_chat_model, which is the single place that decides.
+    OPENAI_CHAT_REASONING_EFFORT: str = "low"
+    #: "none", not "minimal": gpt-5.4-nano rejects "minimal" outright with a
+    #: 400 (verified against the live API, which lists none/low/medium/high/
+    #: xhigh). "none" is the lowest it accepts and the right choice for
+    #: condensing and reranking, which are mechanical transforms.
+    OPENAI_UTILITY_REASONING_EFFORT: str = "none"
+
+    #: Applied ONLY to non-reasoning models. Sending it to a reasoning model
+    #: is an API error, not a no-op.
+    CHAT_TEMPERATURE: float = 0.2
+
+    CHAT_MAX_ANSWER_TOKENS: Annotated[int, Field(ge=64, le=4096)] = 1200
+    CHAT_MAX_QUESTION_CHARS: int = 4000
+
+    #: Messages, not exchanges: 6 means three user/assistant pairs.
+    CHAT_HISTORY_TURNS: Annotated[int, Field(ge=0, le=20)] = 6
+    CHAT_HISTORY_MAX_CHARS: int = 6000
+
+    #: Each leg of the hybrid search retrieves its own top-K; RRF then fuses
+    #: the two ranked lists into one.
+    RETRIEVAL_VECTOR_TOP_K: int = 30
+    RETRIEVAL_LEXICAL_TOP_K: int = 30
+    #: The RRF damping constant. Larger flattens the weight of top ranks.
+    RETRIEVAL_RRF_K: int = 60
+    RETRIEVAL_FUSION_TOP_K: int = 20
+
+    RERANKER: Literal["llm", "none"] = "llm"
+    RERANK_TOP_N: int = 6
+    RERANK_MIN_SCORE: Annotated[int, Field(ge=0, le=10)] = 4
+
+    CONTEXT_MAX_CHARS_PER_SOURCE: int = 4000
+    CONTEXT_MAX_CHARS_TOTAL: int = 20000
+
+    CHAT_RATE_LIMIT_PER_MINUTE: int = 20
+    CHAT_WS_AUTH_TIMEOUT_SECONDS: int = 5
+
     # -- Logging ------------------------------------------------------------
     LOG_LEVEL: str = "INFO"
     LOG_JSON: bool = False
