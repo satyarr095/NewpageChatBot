@@ -45,3 +45,18 @@ async def get_project(
     """404 for both "missing" and "someone else's" -- see ProjectNotFound."""
     project = await service.get_for_user(project_id=project_id, user_id=user.id)
     return ProjectRead.model_validate(project)
+
+
+@router.delete(
+    "/{project_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a project and everything in it",
+)
+async def delete_project(
+    project_id: uuid.UUID, user: CurrentUser, service: ProjectServiceDep
+) -> None:
+    """Permanent, and takes the project's documents, chunks and chats with it.
+
+    404 for both "missing" and "someone else's" -- see ProjectNotFound.
+    """
+    await service.delete_for_user(project_id=project_id, user_id=user.id)

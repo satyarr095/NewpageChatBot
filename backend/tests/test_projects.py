@@ -144,3 +144,125 @@ async def test_client_cannot_name_a_different_owner(client: AsyncClient, api: st
         headers=_auth(alice),
     )
     assert r.status_code == 422
+
+
+async def test_deleting_a_project_removes_it(client: AsyncClient, api: str) -> None:
+    token = await _user(client, api, "del-owner@example.com")
+    project = await _create(client, api, token, "Doomed")
+    pid = project["id"]
+
+    r = await client.delete(f"{api}/projects/{pid}", headers=_auth(token))
+    assert r.status_code == 204, r.text
+
+    gone = await client.get(f"{api}/projects/{pid}", headers=_auth(token))
+    assert gone.status_code == 404
+    listed = await client.get(f"{api}/projects", headers=_auth(token))
+    assert listed.json() == []
+
+
+async def test_a_delete_cannot_reach_another_users_project(
+    client: AsyncClient, api: str, db_session: AsyncSession
+) -> None:
+    """The security property. A delete that ignored ownership would be far
+    worse than a read that did: it destroys data instead of leaking it."""
+    owner = await _user(client, api, "del-keep@example.com")
+    intruder = await _user(client, api, "del-intruder@example.com")
+    project = await _create(client, api, owner, "Not yours")
+    pid = project["id"]
+
+    r = await client.delete(f"{api}/projects/{pid}", headers=_auth(intruder))
+    # 404, not 403: a 403 would confirm the project exists.
+    assert r.status_code == 404
+
+    still_there = await db_session.get(Project, uuid.UUID(str(pid)))
+    assert still_there is not None
+
+
+async def test_deleting_a_project_requires_authentication(client: AsyncClient, api: str) -> None:
+    token = await _user(client, api, "del-anon@example.com")
+    project = await _create(client, api, token, "Guarded")
+
+    r = await client.delete(f"{api}/projects/{project['id']}")
+    assert r.status_code == 401
+
+
+async def test_deleting_an_absent_project_is_a_404(client: AsyncClient, api: str) -> None:
+    token = await _user(client, api, "del-missing@example.com")
+
+    r = await client.delete(f"{api}/projects/{uuid.uuid4()}", headers=_auth(token))
+    assert r.status_code == 404
+
+
+async def test_deleting_a_project_takes_its_documents_chats_and_files(
+    client: AsyncClient, api: str, db_session: AsyncSession
+) -> None:
+    """ "Everything related" is the whole point of the feature.
+
+    Rows go by foreign-key cascade and files go by an explicit call, so this
+    asserts both: a cascade that silently stopped working, or a storage path
+    that stopped matching, would each leave a deleted project's data behind.
+    """
+    from app.core.config import settings as app_settings
+    from app.ingestion import storage
+    from app.ingestion.models import Document, DocumentChunk
+    from app.retrieval.models import ChatMessage, ChatSession
+
+    token = await _user(client, api, "del-cascade@example.com")
+    project = await _create(client, api, token, "Full project")
+    pid = uuid.UUID(str(project["id"]))
+    owner = (await db_session.execute(select(Project).where(Project.id == pid))).scalar_one()
+
+    document = Document(
+        project_id=pid,
+        filename="doc.pdf",
+        storage_path=f"{pid}/doc.pdf",
+        size_bytes=10,
+        status="done",
+    )
+    db_session.add(document)
+    await db_session.flush()
+    db_session.add(
+        DocumentChunk(
+            document_id=document.id,
+            project_id=pid,
+            chunk_index=0,
+            content="body",
+            embedding_text="body",
+            content_types=["text"],
+            page_numbers=[1],
+            meta={},
+            embedding=[0.0] * app_settings.EMBEDDING_DIM,
+        )
+    )
+    chat = ChatSession(project_id=pid, user_id=owner.user_id, title="A chat")
+    db_session.add(chat)
+    await db_session.flush()
+    db_session.add(ChatMessage(session_id=chat.id, role="user", content="hello"))
+    await db_session.commit()
+    # Captured before the delete: afterwards these objects are expired, and
+    # reading an attribute would try to refresh a row that no longer exists.
+    chat_id = chat.id
+    document_id = document.id
+
+    # Real bytes on disk, written through the same helper ingestion uses.
+    storage.write_document(pid, document_id, b"%PDF-1.4 fake")
+    project_dir = storage.upload_root() / str(pid)
+    assert project_dir.is_dir()
+
+    r = await client.delete(f"{api}/projects/{pid}", headers=_auth(token))
+    assert r.status_code == 204, r.text
+
+    db_session.expire_all()
+    assert (
+        await db_session.execute(select(Document).where(Document.project_id == pid))
+    ).first() is None
+    assert (
+        await db_session.execute(select(DocumentChunk).where(DocumentChunk.project_id == pid))
+    ).first() is None
+    assert (
+        await db_session.execute(select(ChatSession).where(ChatSession.project_id == pid))
+    ).first() is None
+    assert (
+        await db_session.execute(select(ChatMessage).where(ChatMessage.session_id == chat_id))
+    ).first() is None
+    assert not project_dir.exists(), "the project's uploaded files were left on disk"

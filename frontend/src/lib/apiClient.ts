@@ -383,7 +383,7 @@ export const api = {
   },
 
   /**
-   * All three are authenticated, so they inherit the single-flight refresh and
+   * All four are authenticated, so they inherit the single-flight refresh and
    * the one-shot retry above for free. `create` is the app's first
    * authenticated POST, making it the first production caller to exercise the
    * retry's body re-serialisation.
@@ -404,6 +404,13 @@ export const api = {
         method: "POST",
         auth: true,
         body: { name, description },
+      });
+    },
+
+    remove(projectId: string): Promise<void> {
+      return request<void>(`/projects/${encodeURIComponent(projectId)}`, {
+        method: "DELETE",
+        auth: true,
       });
     },
 

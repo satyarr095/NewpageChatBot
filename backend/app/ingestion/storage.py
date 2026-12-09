@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import uuid
 from pathlib import Path
 
@@ -83,3 +84,25 @@ def write_chunk_images(
         target.write_bytes(data)
         paths.append(relative_to_root(target))
     return paths
+
+
+def delete_project_files(project_id: uuid.UUID) -> bool:
+    """Remove everything on disk for one project.
+
+    The database cascades; the filesystem does not. Without this a deleted
+    project leaves its PDFs and extracted page images behind for good.
+
+    Returns True when a directory was removed, so the caller can tell
+    "nothing to delete" from "deleted". Resolves the target and checks it is
+    really inside the upload root before removing anything: ``project_id`` is
+    a UUID and cannot traverse, but this function deletes a tree recursively
+    and should not depend on its caller for that guarantee.
+    """
+    root = upload_root()
+    target = (root / str(project_id)).resolve()
+    if target == root or root not in target.parents:
+        raise ValueError("refusing to delete a path outside the upload root")
+    if not target.is_dir():
+        return False
+    shutil.rmtree(target)
+    return True

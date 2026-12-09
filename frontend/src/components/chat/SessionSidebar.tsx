@@ -79,10 +79,20 @@ export function SessionSidebar({
             <button
               type="button"
               onClick={() => {
-                if (window.confirm("Delete this chat?")) onDelete(session.id);
+                if (
+                  window.confirm(
+                    `Delete "${session.title}"?\n\nThis removes the chat and its messages. This cannot be undone.`,
+                  )
+                ) {
+                  onDelete(session.id);
+                }
               }}
               aria-label={`Delete chat: ${session.title}`}
-              className="absolute top-2 right-1 rounded px-1 text-text-muted opacity-0 transition group-hover:opacity-100 hover:text-danger focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand focus-visible:outline-none"
+              title="Delete chat"
+              // Visible at rest rather than only on hover. Hidden until
+              // hover, this read as "there is no way to delete a chat" --
+              // and it is unreachable that way on a touch screen.
+              className="absolute top-2 right-1 rounded px-1 text-text-muted opacity-60 transition hover:text-danger hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand focus-visible:outline-none"
             >
               ✕
             </button>

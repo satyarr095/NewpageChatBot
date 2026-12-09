@@ -19,6 +19,8 @@ export function DashboardPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const handleLogout = (): void => {
     setSigningOut(true);
@@ -54,6 +56,32 @@ export function DashboardPage() {
       controller.abort();
     };
   }, [reloadToken]);
+
+  const handleDelete = useCallback((project: ProjectResponse): void => {
+    // Deleting a project destroys its documents and chats as well, and
+    // nothing restores them, so the warning says so in full before anything
+    // is sent.
+    const confirmed = window.confirm(
+      `Delete "${project.name}"?\n\n` +
+        "This permanently removes the project along with its uploaded " +
+        "documents and every chat in it. This cannot be undone.",
+    );
+    if (!confirmed) return;
+
+    setDeleteError(null);
+    setDeletingId(project.id);
+    void api.projects
+      .remove(project.id)
+      .then(() => {
+        setProjects((current) => current.filter((p) => p.id !== project.id));
+      })
+      .catch((cause: unknown) => {
+        setDeleteError(toFormError(cause).message);
+      })
+      .finally(() => {
+        setDeletingId(null);
+      });
+  }, []);
 
   const handleCreated = useCallback((project: ProjectResponse): void => {
     // The POST returns the full row, so prepend it rather than refetching:
@@ -110,6 +138,12 @@ export function DashboardPage() {
           </div>
         ) : null}
 
+        {deleteError !== null ? (
+          <div className="mt-6">
+            <Alert>{deleteError}</Alert>
+          </div>
+        ) : null}
+
         {state === "error" ? (
           <div className="mt-8">
             <Alert>{loadError}</Alert>
@@ -149,7 +183,11 @@ export function DashboardPage() {
           <ul className="animate-fade-up mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {projects.map((project) => (
               <li key={project.id}>
-                <ProjectCard project={project} />
+                <ProjectCard
+                  project={project}
+                  onDelete={handleDelete}
+                  deleting={deletingId === project.id}
+                />
               </li>
             ))}
           </ul>
