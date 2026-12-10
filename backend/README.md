@@ -1,15 +1,21 @@
 # NewpageChatBot — Backend
 
-FastAPI authentication service. Python 3.13, async SQLAlchemy 2.x, PostgreSQL, JWT.
+FastAPI service for a document-grounded RAG chatbot. Python 3.13, async
+SQLAlchemy 2.x, PostgreSQL + pgvector, JWT.
 
-Phase 1 scope: **signup and login only**, with a `users` table (plus the
-`user_sessions` table that secure refresh-token rotation requires). No RAG, no
-vector search, no chat endpoints.
+Three concerns live here, each in its own package: **auth** (`app/api/v1`,
+`app/services`), **ingestion** (`app/ingestion`) and **retrieval**
+(`app/retrieval`). Routers do HTTP, services hold the rules, repositories hold
+the queries.
 
 ## Requirements
 
 - Python 3.13 (`uv` manages the virtualenv)
-- PostgreSQL 14+ running locally on `:5432`
+- PostgreSQL 14+ running locally on `:5432`, with the **pgvector** extension
+  available — the documents migration runs `CREATE EXTENSION IF NOT EXISTS
+  vector`, so the connecting role needs rights to create it
+- **Tesseract** 5.x and **Poppler** — `unstructured`'s `hi_res` strategy shells
+  out to both
 
 ## Setup
 
@@ -34,6 +40,16 @@ Generate each secret with:
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
+
+Beyond the two secrets, set the model provider keys:
+
+| Variable | Needed for | Without it |
+|---|---|---|
+| `OPENAI_API_KEY` | embeddings and answer generation | ingestion fails per document with a clear error |
+| `XAI_API_KEY` | vision description of figures and tables | enrichment falls back to Tesseract OCR text |
+
+Two providers on purpose: xAI exposes no embedding model, verified live
+(`/embedding-models` is empty, `/embeddings` 404s).
 
 Apply migrations:
 
@@ -77,6 +93,21 @@ All paths are under `/api/v1`.
 | `POST` | `/auth/logout` | refresh cookie | 204, always |
 | `POST` | `/auth/logout-all` | Bearer access | 204 |
 | `GET` | `/auth/me` | Bearer access | 200 `UserRead` |
+| `GET`/`POST` | `/projects` | Bearer access | 200 list / 201 `ProjectRead` |
+| `GET` | `/projects/{id}` | Bearer access | 200 `ProjectRead` |
+| `DELETE` | `/projects/{id}` | Bearer access | 204 — takes documents, chunks, chats and files with it |
+| `POST`/`GET` | `/projects/{id}/documents` | Bearer access | 202 upload / 200 list with status |
+| `GET` | `/projects/{id}/chunks/{chunk_id}` | Bearer access | 200 `ChunkRead` — backs the source drawer |
+| `GET` | `/projects/{id}/chat/sessions` | Bearer access | 200 list |
+| `DELETE` | `/projects/{id}/chat/sessions/{sid}` | Bearer access | 204 |
+| `GET` | `/projects/{id}/chat/sessions/{sid}/messages` | Bearer access | 200 list |
+| `WS` | `/projects/{id}/chat/ws` | token in first frame | streamed stages, sources, tokens |
+
+A project owned by another user returns **404, not 403**. 403 would confirm the
+id exists, turning the API into an oracle for enumerating other tenants' ids.
+
+The WebSocket takes its token in the first frame, never in the query string —
+URLs leak into access logs, proxies and browser history.
 
 Errors share one envelope:
 
@@ -141,9 +172,11 @@ enforced on both paths. Without it, a refresh token presented as a Bearer token
 would authenticate normally, silently turning a 15-minute credential into a
 7-day one.
 
-## Known phase-1 limitations
+## Known limitations
 
-These are deliberate and documented, not oversights:
+These are deliberate and documented, not oversights. The root
+[`README`](../README.md) lists the full productionization gap; these are the
+ones that live in this service:
 
 - **Rate limiting is in-memory and therefore per-process.** With multiple
   workers the effective limit multiplies, and limits reset on deploy.
@@ -162,8 +195,19 @@ These are deliberate and documented, not oversights:
 - **`user_sessions.ip_address` is PII.** There is no pruning job; add
   `DELETE FROM user_sessions WHERE expires_at < now() - interval '30 days'` on a
   schedule before going live.
-- **PostgreSQL 14** is used because it was already running locally. Move to a
-  supported major version before production.
+- **PostgreSQL 14** is used because it was already running locally. It also
+  lacks `ALTER COLUMN … SET EXPRESSION` (PG 17+), which is why the chunk-weight
+  migration drops and recreates `search_tsv` and its GIN index rather than
+  altering it. That recomputes every row — convenient here, an exclusive lock
+  on a large table. Move to a supported major version before production.
+- **Ingestion runs in a FastAPI `BackgroundTask`**, in the same process as
+  request handling. A `hi_res` parse plus enrichment is tens of seconds of CPU,
+  a deploy mid-ingest loses the job, and there is no retry. This needs a real
+  task queue before production.
+- **No reprocess path.** Pipeline improvements apply only to newly uploaded
+  documents; there is no way to re-ingest an existing corpus.
+- **No evaluation harness.** There is no golden question set and no retrieval
+  or faithfulness metrics, so answer quality can only be judged by hand.
 
 ## Layout
 
@@ -176,9 +220,43 @@ app/
 ├── schemas/          Pydantic request/response models
 ├── repositories/     queries only, no business rules
 ├── services/         business rules; raises domain errors, never HTTPException
-└── api/v1/           HTTP layer only
+├── api/v1/           HTTP layer only
+├── ingestion/        parser → chunker → separator → enricher → embedder
+└── retrieval/        history → condenser → retriever → reranker → context → generator
 ```
 
 Routers do HTTP, services hold the rules, repositories hold the queries. That
-separation is what lets the eventual RAG layer be additive — new routers and
-services, with `core/` and `db/` untouched.
+separation is what let the RAG layer land additively — `ingestion/` and
+`retrieval/` are self-contained packages with their own routers, services,
+repositories and models, and `core/` and `db/` were untouched.
+
+### Ingestion
+
+`partition_pdf(strategy="hi_res")` infers table structure and crops both Image
+**and** Table blocks. Each chunk is split into text, tables and image crops,
+then a vision model describes the figures and transcribes the tables to
+markdown; Tesseract is the fallback, not the primary reader — measured against
+the same charts it loses every data value.
+
+Chunks therefore carry two texts: `content`, what the document literally says,
+and `embedding_text`, the generated description. The description is what gets
+embedded. This is **multi-representation indexing**, and it is the reason
+questions about figures are answerable at all: a chart's flattened text is
+noise like `10 8 ) M $ ( e u n 6 e v e R`.
+
+Image bytes never reach the database — crops are written under
+`UPLOAD_DIR/<project_id>/<document_id>/images/` and only paths are stored.
+
+### Retrieval
+
+Stages A–G, one module each, orchestrated by `retrieval/service.py`: conversation
+window → condense the follow-up into a standalone question → embed → hybrid
+search → LLM rerank → budgeted context block → streamed answer.
+
+Hybrid search fuses two top-30 queries with Reciprocal Rank Fusion: pgvector
+HNSW cosine, and PostgreSQL full-text over a weighted `tsvector`. For chunks
+with a figure or table the description is weight `A` and the raw text `B`; for
+prose it is the other way round.
+
+**`project_id = :pid` is required on both legs.** It is the tenant boundary, not
+a filter applied afterwards.

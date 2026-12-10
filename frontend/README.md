@@ -1,7 +1,9 @@
 # NewpageChatBot — frontend
 
-React + TypeScript + Vite client for the phase‑1 auth slice: a single login/signup
-page and a protected dashboard. No chat, retrieval or document handling yet.
+React + TypeScript + Vite client for the RAG chatbot: signup and login, a
+project dashboard, PDF upload, and a streaming chat view with citations that
+open the source chunk — including the transcribed table or the described
+figure a chunk came from.
 
 ## Requirements
 
@@ -25,26 +27,39 @@ npm run preview   # serve the built bundle
 npm run lint      # eslint
 npm run typecheck # tsc --noEmit on its own
 npm run format    # prettier --write
-npm test          # vitest run -- unit tests for the refresh pipeline
+npm test          # vitest run
 npm run test:coverage
 ```
 
-### What the tests cover, and why only that
+### What the tests cover, and why
 
-`src/lib/apiClient.test.ts` tests one module: the refresh pipeline. That is
-deliberate. It is the only part of this frontend whose failures are
-intermittent, timing-dependent and nearly impossible to reproduce by hand —
-and getting it wrong logs users out for real, because the server rotates
-refresh tokens and revokes the whole session family when one is replayed.
+Six files, 38 tests. The suite is deliberately uneven: it covers the places
+where a bug is invisible by hand, and skips the places where looking at the
+page tells you more than an assertion would.
 
-Eight tests, each asserting **call counts** on a recording `fetch` stub rather
-than merely that requests resolved: single-flight collapsing, the StrictMode
-double-invoke shape, the latch resetting afterwards, token clearing on a failed
-refresh, the one-retry cap, body re-serialisation on retry, no recursion from
+| File                                        | Tests | Why it exists                                                |
+| ------------------------------------------- | ----- | ------------------------------------------------------------ |
+| `lib/apiClient.test.ts`                     | 10    | the refresh pipeline — timing-dependent, logs real users out |
+| `lib/chatSocket.test.ts`                    | 9     | socket lifecycle, auth close codes, reconnect                |
+| `components/chat/AssistantMessage.test.tsx` | 7     | citation parsing and markdown/table rendering                |
+| `components/chat/sanitize.test.ts`          | 4     | HTML sanitising before it reaches the DOM                    |
+| `components/chat/SourceDrawer.test.tsx`     | 4     | transcription preferred over the raw HTML husk               |
+| `components/projects/ProjectCard.test.tsx`  | 4     | the destructive delete control                               |
+
+The refresh pipeline is the oldest and most heavily tested part, and the
+reasoning generalises to the rest: its failures are intermittent,
+timing-dependent and nearly impossible to reproduce by hand — and getting it
+wrong logs users out for real, because the server rotates refresh tokens and
+revokes the whole session family when one is replayed.
+
+Its tests assert **call counts** on a recording `fetch` stub rather than merely
+that requests resolved: single-flight collapsing, the StrictMode double-invoke
+shape, the latch resetting afterwards, token clearing on a failed refresh, the
+one-retry cap, body re-serialisation on retry, no recursion from
 `/auth/refresh`, and no refresh on the login/signup/refresh handshake paths.
 
-The suite was mutation-checked — each guard was deliberately broken to confirm
-the matching test goes red:
+Every guard is mutation-checked — broken deliberately to confirm the matching
+test goes red:
 
 | Mutation                                      | Tests that fail                                         |
 | --------------------------------------------- | ------------------------------------------------------- |
@@ -53,11 +68,13 @@ the matching test goes red:
 | one-retry `if` turned into a loop             | retry cap                                               |
 | retry sends no body                           | body re-serialisation                                   |
 | `NO_REFRESH_PATHS` emptied                    | handshake paths                                         |
+| delete button nested inside the card's link   | card delete stays outside the anchor                    |
+| delete button hidden until hover              | card delete visible at rest                             |
 
-Component and end-to-end tests are intentionally absent for phase 1. The UI is
-two pages verified by hand against the live backend; a render test asserting a
-heading exists would cost setup and catch nothing. Revisit when there is a RAG
-UI worth exercising.
+There are still no end-to-end tests. The flows they would cover — upload a PDF,
+wait for ingestion, ask a question — depend on two model providers and tens of
+seconds of parsing, so they belong in a seeded integration suite rather than in
+`vitest`.
 
 ## The proxy assumption
 
@@ -145,11 +162,16 @@ src/
 ├── index.css             @import "tailwindcss" + @theme tokens
 ├── lib/
 │   ├── apiClient.ts      fetch wrapper, token store, single-flight refresh
+│   ├── chatSocket.ts     chat WebSocket: framing, auth, reconnect
 │   ├── validation.ts     shared email/password rules + strength scoring
 │   └── formErrors.ts     ApiError → form-level and field-level messages
 ├── auth/                 AuthContext, useAuth, ProtectedRoute
-├── pages/                AuthPage, DashboardPage
-├── components/           LoginForm, SignupForm, ui/
+├── pages/                AuthPage, DashboardPage, ChatPage
+├── components/
+│   ├── chat/             MessageList, Composer, SourcesPanel, SourceDrawer,
+│   │                     CitationChip, StageIndicator, SessionSidebar
+│   ├── projects/         ProjectCard, CreateProjectModal
+│   └── ui/               Button, Input, Modal, ConfirmDialog, Alert, …
 └── types/api.ts          API response shapes
 ```
 
@@ -167,8 +189,9 @@ colour everywhere since the default is now `currentColor`.
 
 ## Routes
 
-| Route         | Behaviour                                                        |
-| ------------- | ---------------------------------------------------------------- |
-| `/`           | `AuthPage`; redirects to `/dashboard` when already authenticated |
-| `/dashboard`  | protected; shows the signed-in email and a logout button         |
-| anything else | redirects to `/`                                                 |
+| Route                       | Behaviour                                                         |
+| --------------------------- | ----------------------------------------------------------------- |
+| `/`                         | `AuthPage`; redirects to `/dashboard` when already authenticated  |
+| `/dashboard`                | protected; project list, create and delete                        |
+| `/projects/:projectId/chat` | protected; upload, chat sessions, streamed answers with citations |
+| anything else               | redirects to `/`                                                  |
