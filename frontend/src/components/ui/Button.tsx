@@ -1,7 +1,7 @@
 import type { ComponentPropsWithoutRef } from "react";
 import { Spinner } from "./Spinner";
 
-type Variant = "primary" | "secondary" | "ghost";
+type Variant = "primary" | "secondary" | "ghost" | "danger";
 
 export interface ButtonProps extends ComponentPropsWithoutRef<"button"> {
   variant?: Variant;
@@ -19,6 +19,9 @@ const VARIANTS: Record<Variant, string> = {
     "hover:brightness-110 active:brightness-95 disabled:hover:brightness-100",
   secondary: "border border-border bg-surface text-text hover:bg-surface-muted",
   ghost: "text-text-muted hover:bg-surface-muted hover:text-text",
+  danger:
+    "bg-danger-fill text-on-danger shadow-sm " +
+    "hover:brightness-110 active:brightness-95 disabled:hover:brightness-100",
 };
 
 export function Button({

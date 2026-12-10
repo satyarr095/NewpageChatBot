@@ -28,7 +28,7 @@ export function ProjectCard({ project, onDelete, deleting }: ProjectCardProps) {
       <Link
         to={`/projects/${project.id}/chat`}
         className={[
-          "group flex h-full flex-col rounded-2xl border border-border bg-surface p-5 pr-12 text-left",
+          "group flex h-full flex-col rounded-2xl border border-border bg-surface p-6 pr-14 text-left",
           "shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-brand/40",
           "hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand focus-visible:outline-none",
           deleting ? "pointer-events-none opacity-50" : "",
@@ -38,11 +38,11 @@ export function ProjectCard({ project, onDelete, deleting }: ProjectCardProps) {
           {project.name}
         </h3>
         {project.description !== null ? (
-          <p className="mt-1.5 line-clamp-3 text-sm text-text-muted">{project.description}</p>
+          <p className="mt-2.5 line-clamp-3 text-sm text-text-muted">{project.description}</p>
         ) : (
-          <p className="mt-1.5 text-sm text-text-muted italic">No description</p>
+          <p className="mt-2.5 text-sm text-text-muted italic">No description</p>
         )}
-        <span className="mt-4 text-xs text-text-muted">
+        <span className="mt-5 text-xs text-text-muted">
           Created {formatDate(project.created_at)}
         </span>
       </Link>
@@ -57,7 +57,7 @@ export function ProjectCard({ project, onDelete, deleting }: ProjectCardProps) {
         // Visible at rest, not only on hover: a control nobody can find is a
         // control that does not exist, and this one has no other entry point.
         className={[
-          "absolute top-3 right-3 rounded-lg px-2 py-1 text-sm",
+          "absolute top-4 right-4 rounded-lg px-2.5 py-1.5 text-base",
           "text-text-muted opacity-70 transition",
           "hover:bg-danger/10 hover:text-danger hover:opacity-100",
           "focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand",

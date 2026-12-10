@@ -3,6 +3,7 @@ import type { KeyboardEvent } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { LoginForm } from "../components/LoginForm";
+import { Logo } from "../components/Logo";
 import { SignupForm } from "../components/SignupForm";
 import { Spinner } from "../components/ui/Spinner";
 
@@ -72,12 +73,7 @@ export function AuthPage() {
         />
 
         <div className="relative flex items-center gap-3">
-          <span
-            aria-hidden="true"
-            className="grid size-10 place-items-center rounded-xl bg-white/20 text-lg font-bold backdrop-blur-sm"
-          >
-            N
-          </span>
+          <Logo className="size-10 shrink-0" />
           <span className="text-lg font-semibold tracking-tight">NewpageChatBot</span>
         </div>
 

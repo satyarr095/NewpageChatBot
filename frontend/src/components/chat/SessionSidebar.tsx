@@ -79,13 +79,7 @@ export function SessionSidebar({
             <button
               type="button"
               onClick={() => {
-                if (
-                  window.confirm(
-                    `Delete "${session.title}"?\n\nThis removes the chat and its messages. This cannot be undone.`,
-                  )
-                ) {
-                  onDelete(session.id);
-                }
+                onDelete(session.id);
               }}
               aria-label={`Delete chat: ${session.title}`}
               title="Delete chat"

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../auth/useAuth";
+import { Logo } from "../components/Logo";
 import { CreateProjectModal } from "../components/projects/CreateProjectModal";
 import { ProjectCard } from "../components/projects/ProjectCard";
 import { Alert } from "../components/ui/Alert";
 import { Button } from "../components/ui/Button";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Spinner } from "../components/ui/Spinner";
 import { api } from "../lib/apiClient";
 import { toFormError } from "../lib/formErrors";
@@ -21,6 +23,7 @@ export function DashboardPage() {
   const [reloadToken, setReloadToken] = useState(0);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ProjectResponse | null>(null);
 
   const handleLogout = (): void => {
     setSigningOut(true);
@@ -57,31 +60,31 @@ export function DashboardPage() {
     };
   }, [reloadToken]);
 
-  const handleDelete = useCallback((project: ProjectResponse): void => {
-    // Deleting a project destroys its documents and chats as well, and
-    // nothing restores them, so the warning says so in full before anything
-    // is sent.
-    const confirmed = window.confirm(
-      `Delete "${project.name}"?\n\n` +
-        "This permanently removes the project along with its uploaded " +
-        "documents and every chat in it. This cannot be undone.",
-    );
-    if (!confirmed) return;
+  const requestDelete = useCallback((project: ProjectResponse): void => {
+    setPendingDelete(project);
+  }, []);
 
+  const confirmDelete = useCallback((): void => {
+    if (pendingDelete === null) return;
+    // Deleting a project destroys its documents and chats as well, and
+    // nothing restores them. The dialog says so before anything is sent.
+    const project = pendingDelete;
     setDeleteError(null);
     setDeletingId(project.id);
     void api.projects
       .remove(project.id)
       .then(() => {
         setProjects((current) => current.filter((p) => p.id !== project.id));
+        setPendingDelete(null);
       })
       .catch((cause: unknown) => {
         setDeleteError(toFormError(cause).message);
+        setPendingDelete(null);
       })
       .finally(() => {
         setDeletingId(null);
       });
-  }, []);
+  }, [pendingDelete]);
 
   const handleCreated = useCallback((project: ProjectResponse): void => {
     // The POST returns the full row, so prepend it rather than refetching:
@@ -93,14 +96,9 @@ export function DashboardPage() {
   return (
     <div className="min-h-screen bg-bg">
       <header className="border-b border-border bg-surface">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-8">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-5 sm:px-10">
           <div className="flex items-center gap-2.5">
-            <span
-              aria-hidden="true"
-              className="grid size-8 place-items-center rounded-lg bg-linear-to-br from-brand to-brand-strong text-sm font-bold text-on-brand"
-            >
-              N
-            </span>
+            <Logo className="size-8 shrink-0" />
             <span className="font-semibold tracking-tight text-text">NewpageChatBot</span>
           </div>
 
@@ -118,8 +116,8 @@ export function DashboardPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <main className="mx-auto max-w-5xl px-6 py-12 sm:px-10">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-2xl font-semibold tracking-tight text-text">Projects</h1>
           {/* The only action on this page, by design. */}
           <Button
@@ -180,12 +178,12 @@ export function DashboardPage() {
         ) : null}
 
         {state === "ready" && projects.length > 0 ? (
-          <ul className="animate-fade-up mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="animate-fade-up mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {projects.map((project) => (
               <li key={project.id}>
                 <ProjectCard
                   project={project}
-                  onDelete={handleDelete}
+                  onDelete={requestDelete}
                   deleting={deletingId === project.id}
                 />
               </li>
@@ -200,6 +198,18 @@ export function DashboardPage() {
           setModalOpen(false);
         }}
         onCreated={handleCreated}
+      />
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={pendingDelete !== null ? `Delete "${pendingDelete.name}"?` : "Delete this project?"}
+        description="This permanently removes the project along with its uploaded documents and every chat in it. This cannot be undone."
+        confirmLabel="Delete"
+        loading={deletingId !== null}
+        onCancel={() => {
+          if (deletingId === null) setPendingDelete(null);
+        }}
+        onConfirm={confirmDelete}
       />
     </div>
   );
