@@ -114,13 +114,17 @@ async def _ingest_one(session: AsyncSession, document_id: uuid.UUID, client: obj
         )
         prepared.append(
             PreparedChunk(
-                chunk_index=index, parts=parts, image_paths=image_paths, embedding_text=""
+                chunk_index=index,
+                parts=parts,
+                image_paths=image_paths,
+                embedding_text="",
             )
         )
 
-    descriptions = await enricher.enrich_all(client, parts_list)  # type: ignore[arg-type]
-    for item, description in zip(prepared, descriptions, strict=True):
-        item.embedding_text = description
+    enrichments = await enricher.enrich_all(client, parts_list)  # type: ignore[arg-type]
+    for item, enrichment in zip(prepared, enrichments, strict=True):
+        item.embedding_text = enrichment.description
+        item.tables_markdown = enrichment.markdown_tables
 
     embeddings = embedder.build_embeddings()
     vectors = await embedder.embed_texts(embeddings, [item.embedding_text for item in prepared])
@@ -138,6 +142,7 @@ async def _ingest_one(session: AsyncSession, document_id: uuid.UUID, client: obj
                 "filename": document.filename,
                 "element_types": item.parts.element_types,
                 "tables_html": item.parts.tables_html,
+                "tables_markdown": item.tables_markdown,
                 "image_paths": item.image_paths,
                 "image_pages": [
                     image.page_number for image in item.parts.images if image.page_number

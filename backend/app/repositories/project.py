@@ -40,6 +40,21 @@ class ProjectRepository:
         )
         return result.scalars().all()
 
+    async def delete_owned(self, *, project_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+        """Delete one project, scoped to its owner. True when a row went.
+
+        Ownership comes from ``get_owned``, so this cannot reach a project
+        that is not the caller's -- there is no second, unscoped lookup to
+        forget. Documents, chunks, chat sessions and messages go with it:
+        every foreign key in that tree is ``ON DELETE CASCADE``, so the
+        database removes them and cannot leave half a project behind.
+        """
+        project = await self.get_owned(project_id=project_id, user_id=user_id)
+        if project is None:
+            return False
+        await self._session.delete(project)
+        return True
+
     async def get_owned(self, *, project_id: uuid.UUID, user_id: uuid.UUID) -> Project | None:
         """Ownership is part of the WHERE clause, not a later comparison."""
         result = await self._session.execute(

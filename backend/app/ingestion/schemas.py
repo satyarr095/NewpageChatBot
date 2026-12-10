@@ -37,6 +37,20 @@ class ChunkImage:
 
 
 @dataclass(frozen=True, slots=True)
+class ChunkTable:
+    """One table, as both markup and a picture.
+
+    The HTML is what the layout model inferred, and it is routinely wrong --
+    for tables without ruling lines it comes back as a header with an empty
+    body. The crop is the ground truth, so it is carried alongside and handed
+    to the vision model, which can read the rows the parser lost.
+    """
+
+    html: str
+    image: ChunkImage | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ChunkParts:
     """What a single chunk contains, separated by kind.
 
@@ -45,14 +59,22 @@ class ChunkParts:
     """
 
     text: str
-    tables_html: list[str] = field(default_factory=list)
+    tables: list[ChunkTable] = field(default_factory=list)
     images: list[ChunkImage] = field(default_factory=list)
     page_numbers: list[int] = field(default_factory=list)
     element_types: list[str] = field(default_factory=list)
 
     @property
+    def tables_html(self) -> list[str]:
+        return [table.html for table in self.tables]
+
+    @property
+    def table_images(self) -> list[ChunkImage]:
+        return [table.image for table in self.tables if table.image is not None]
+
+    @property
     def has_table(self) -> bool:
-        return bool(self.tables_html)
+        return bool(self.tables)
 
     @property
     def has_image(self) -> bool:
@@ -76,3 +98,8 @@ class PreparedChunk:
     parts: ChunkParts
     image_paths: list[str]
     embedding_text: str
+    #: Faithful table transcriptions from the vision model. Unlike
+    #: ``embedding_text`` these are not embedded -- they are what the
+    #: answering model reads, because prose about a table is no good for
+    #: reading a number out of.
+    tables_markdown: list[str] = field(default_factory=list)

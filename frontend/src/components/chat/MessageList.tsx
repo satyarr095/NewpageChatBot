@@ -28,7 +28,7 @@ export function MessageList({ children, tick }: MessageListProps) {
   };
 
   return (
-    <div className="relative min-h-0 flex-1">
+    <div className="font-chat relative min-h-0 flex-1">
       <div ref={ref} onScroll={handleScroll} className="h-full overflow-y-auto px-4 py-4">
         <div className="mx-auto flex max-w-3xl flex-col gap-4">{children}</div>
       </div>

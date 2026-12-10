@@ -23,6 +23,10 @@ class Candidate:
     content: str
     embedding_text: str
     tables_html: list[str]
+    #: Vision-model transcriptions of this chunk's tables. Preferred over
+    #: ``tables_html`` at answer time: structure inference routinely returns a
+    #: header with an empty body, and a table with no rows answers nothing.
+    tables_markdown: list[str]
     has_table: bool
     has_image: bool
     rrf: float
@@ -33,6 +37,22 @@ class Candidate:
 
     #: Set by the reranker; None when reranking was skipped or failed.
     score: float | None = None
+
+    @property
+    def description(self) -> str | None:
+        """The model's reading of a figure or table, when there is one to show.
+
+        Returns None for a text-only chunk, and for one whose enrichment fell
+        back: a fallback is the chunk's own content plus a marker, so showing
+        it would print the same text twice in one source block.
+        """
+        if not (self.has_table or self.has_image):
+            return None
+        text = self.embedding_text.strip()
+        content = self.content.strip()
+        if not text or (content and text.startswith(content[:200])):
+            return None
+        return text
 
     @property
     def rerank_text(self) -> str:
@@ -107,6 +127,10 @@ class ChunkRead(BaseModel):
     page_numbers: list[int]
     content: str
     tables_html: list[str]
+    #: Vision transcriptions of this chunk's tables. Preferred over
+    #: ``tables_html`` for display: structure inference routinely returns a
+    #: header with an empty body, which renders as a table with no rows.
+    tables_markdown: list[str] = []
 
 
 # -- Stage events ------------------------------------------------------------

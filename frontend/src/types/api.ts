@@ -92,6 +92,13 @@ export interface ChunkDetail {
   page_numbers: number[];
   content: string;
   tables_html: string[];
+  /**
+   * Vision transcriptions of this chunk's tables. Preferred over
+   * `tables_html`, which is the parser's guess and often arrives as a header
+   * with no rows. Optional so a chunk stored before transcription existed
+   * still parses.
+   */
+  tables_markdown?: string[];
 }
 
 export type ChatStage = "condensing" | "searching" | "reranking" | "generating";

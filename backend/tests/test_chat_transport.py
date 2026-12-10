@@ -406,7 +406,15 @@ def test_the_chunk_endpoint_never_returns_storage_locations(tc: TestClient) -> N
     assert missing.status_code == 404
 
     exposed = set(ChunkRead.model_fields)
-    assert exposed == {"chunk_id", "filename", "page_numbers", "content", "tables_html"}
+    assert exposed == {
+        "chunk_id",
+        "filename",
+        "page_numbers",
+        "content",
+        "tables_html",
+        # Generated table text, not a server-side location: safe to show.
+        "tables_markdown",
+    }
     assert "storage_path" not in exposed
     assert "image_paths" not in exposed
 

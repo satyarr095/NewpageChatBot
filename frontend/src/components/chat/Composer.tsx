@@ -46,7 +46,7 @@ export function Composer({
   const nearLimit = value.length > maxChars * 0.9;
 
   return (
-    <div className="border-t border-border bg-bg px-4 py-3">
+    <div className="font-chat border-t border-border bg-bg px-4 py-3">
       {disabled && disabledReason !== undefined ? (
         <p className="mb-2 text-xs text-text-muted">{disabledReason}</p>
       ) : null}

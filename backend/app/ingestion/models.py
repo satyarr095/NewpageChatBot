@@ -132,14 +132,20 @@ class DocumentChunk(Base):
 
     #: The lexical leg of hybrid search, maintained by Postgres rather than by
     #: application code, so it can never drift from the row it describes.
-    #: ``embedding_text`` is weighted B and carries the generated table/image
-    #: descriptions, which is what lets keyword search reach a chart.
-    #: ``deferred``: it is a large tsvector that no Python code ever reads.
+    #: For a table or image chunk the weights are swapped: ``content`` there is
+    #: a flattened table or the OCR of a chart's axis labels, while
+    #: ``embedding_text`` holds the accurate description -- so the description
+    #: is what keyword search should match first. Keep this expression
+    #: byte-identical to the one in the migration, or autogenerate reports a
+    #: spurious diff. ``deferred``: a large tsvector no Python code reads.
     search_tsv: Mapped[str] = mapped_column(
         TSVECTOR,
         Computed(
-            "setweight(to_tsvector('english', coalesce(content, '')), 'A') || "
-            "setweight(to_tsvector('english', coalesce(embedding_text, '')), 'B')",
+            "CASE WHEN has_table OR has_image "
+            "THEN setweight(to_tsvector('english', coalesce(embedding_text, '')), 'A') || "
+            "setweight(to_tsvector('english', coalesce(content, '')), 'B') "
+            "ELSE setweight(to_tsvector('english', coalesce(content, '')), 'A') || "
+            "setweight(to_tsvector('english', coalesce(embedding_text, '')), 'B') END",
             persisted=True,
         ),
         nullable=False,

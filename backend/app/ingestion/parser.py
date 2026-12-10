@@ -29,9 +29,15 @@ def _partition(path: str) -> list[Any]:
         # Populates Table.metadata.text_as_html; without it a table arrives as
         # flattened text and its row/column structure is unrecoverable.
         infer_table_structure=True,
-        # Crop images only. Tables stay as HTML, which embeds far better than
-        # a picture of a table.
-        extract_image_block_types=["Image"],
+        # OCR language, stated rather than left to the library default, so the
+        # same PDF reads the same way on every machine.
+        languages=list(settings.OCR_LANGUAGES),
+        # Crop tables as well as images. The inferred HTML is unreliable -- a
+        # table without ruling lines comes back as a header with an empty body
+        # -- and the flattened text is column-major, so row/value pairings are
+        # lost. The crop is the only faithful record, and the vision model can
+        # read it. See separator.ChunkTable.
+        extract_image_block_types=["Image", "Table"],
         # Puts bytes in Image.metadata.image_base64 rather than writing files
         # unstructured would own; storage.py decides where they live.
         extract_image_block_to_payload=True,

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import DOMPurify from "dompurify";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { api } from "../../lib/apiClient";
 import type { ChunkDetail } from "../../types/api";
 import { Spinner } from "../ui/Spinner";
@@ -17,6 +20,25 @@ export interface SourceDrawerProps {
  * `chunk` and `error` itself -- a synchronous setState at the top of an effect
  * is exactly the cascading-render pattern the lint rule flags.
  */
+
+/** Table styling, kept in step with AssistantMessage so a table looks the same
+ * wherever it is shown. */
+const TABLE_COMPONENTS = {
+  table: ({ children }: { children?: ReactNode }) => (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-xs">{children}</table>
+    </div>
+  ),
+  th: ({ children }: { children?: ReactNode }) => (
+    <th className="border border-border bg-surface-muted px-2 py-1 text-left font-semibold">
+      {children}
+    </th>
+  ),
+  td: ({ children }: { children?: ReactNode }) => (
+    <td className="border border-border px-2 py-1">{children}</td>
+  ),
+};
+
 export function SourceDrawer({ projectId, chunkId, label, onClose }: SourceDrawerProps) {
   const [chunk, setChunk] = useState<ChunkDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +73,10 @@ export function SourceDrawer({ projectId, chunkId, label, onClose }: SourceDrawe
 
   if (chunkId === null) return null;
 
+  // Blank entries are dropped so an empty transcription never hides the
+  // parsed fallback.
+  const transcriptions = (chunk?.tables_markdown ?? []).filter((t) => t.trim() !== "");
+
   return (
     <aside
       role="dialog"
@@ -84,16 +110,29 @@ export function SourceDrawer({ projectId, chunkId, label, onClose }: SourceDrawe
               </p>
             ) : null}
             <p className="text-sm whitespace-pre-wrap text-text">{chunk.content}</p>
-            {chunk.tables_html.map((html, i) => (
-              <div
-                key={i}
-                className="mt-3 overflow-x-auto text-xs [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1"
-                // The HTML comes from a PDF parsed by a third-party library,
-                // so it is untrusted input. DOMPurify is what makes rendering
-                // it safe; without it this is a stored-XSS sink.
-                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }}
-              />
-            ))}
+            {transcriptions.length > 0
+              ? // Preferred: the model read the table off the page image, so
+                // this has the rows the parser lost. Markdown, not HTML, so
+                // there is no markup to sanitise.
+                transcriptions.map((markdown, i) => (
+                  <div key={i} className="mt-3">
+                    <p className="mb-1 text-xs text-text-muted">Table {i + 1}</p>
+                    <Markdown remarkPlugins={[remarkGfm]} components={TABLE_COMPONENTS}>
+                      {markdown}
+                    </Markdown>
+                  </div>
+                ))
+              : // Fallback for chunks ingested before transcription existed.
+                chunk.tables_html.map((html, i) => (
+                  <div
+                    key={i}
+                    className="mt-3 overflow-x-auto text-xs [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1"
+                    // The HTML comes from a PDF parsed by a third-party library,
+                    // so it is untrusted input. DOMPurify is what makes rendering
+                    // it safe; without it this is a stored-XSS sink.
+                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }}
+                  />
+                ))}
           </>
         ) : null}
       </div>

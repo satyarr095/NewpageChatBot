@@ -171,6 +171,7 @@ class RetrievalRepository:
                 content=row["content"],
                 embedding_text=row["embedding_text"],
                 tables_html=list((row["meta"] or {}).get("tables_html") or []),
+                tables_markdown=list((row["meta"] or {}).get("tables_markdown") or []),
                 has_table=row["has_table"],
                 has_image=row["has_image"],
                 rrf=float(row["rrf"]),

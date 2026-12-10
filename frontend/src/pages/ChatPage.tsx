@@ -8,6 +8,7 @@ import { SessionSidebar } from "../components/chat/SessionSidebar";
 import { SourceDrawer } from "../components/chat/SourceDrawer";
 import { StageIndicator } from "../components/chat/StageIndicator";
 import { Alert } from "../components/ui/Alert";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Spinner } from "../components/ui/Spinner";
 import { ChatSocket } from "../lib/chatSocket";
 import { api } from "../lib/apiClient";
@@ -100,6 +101,8 @@ export function ChatPage() {
   const [streaming, setStreaming] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [pendingSession, setPendingSession] = useState<ChatSession | null>(null);
+  const [deletingSession, setDeletingSession] = useState(false);
   const [openSource, setOpenSource] = useState<{ n: number; chunkId: string } | null>(null);
   const [tick, setTick] = useState(0);
 
@@ -306,12 +309,26 @@ export function ChatPage() {
     setSidebarOpen(false);
   };
 
-  const deleteSession = (sessionId: string): void => {
-    if (projectId === undefined) return;
-    void api.chat.deleteSession(projectId, sessionId).then(() => {
-      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-      if (sessionId === activeSession) newChat();
-    });
+  const requestDeleteSession = (sessionId: string): void => {
+    const session = sessions.find((item) => item.id === sessionId);
+    if (session === undefined) return;
+    setPendingSession(session);
+  };
+
+  const confirmDeleteSession = (): void => {
+    if (pendingSession === null || projectId === undefined || deletingSession) return;
+    const sessionId = pendingSession.id;
+    setDeletingSession(true);
+    void api.chat
+      .deleteSession(projectId, sessionId)
+      .then(() => {
+        setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+        if (sessionId === activeSession) newChat();
+        setPendingSession(null);
+      })
+      .finally(() => {
+        setDeletingSession(false);
+      });
   };
 
   const openSourceByNumber = (n: number): void => {
@@ -366,7 +383,7 @@ export function ChatPage() {
             open={sidebarOpen}
             onSelect={selectSession}
             onNew={newChat}
-            onDelete={deleteSession}
+            onDelete={requestDeleteSession}
             onClose={() => {
               setSidebarOpen(false);
             }}
@@ -456,6 +473,18 @@ export function ChatPage() {
           ) : null}
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingSession !== null}
+        title={pendingSession !== null ? `Delete "${pendingSession.title}"?` : "Delete this chat?"}
+        description="This removes the chat and its messages. This cannot be undone."
+        confirmLabel="Delete"
+        loading={deletingSession}
+        onCancel={() => {
+          if (!deletingSession) setPendingSession(null);
+        }}
+        onConfirm={confirmDeleteSession}
+      />
     </div>
   );
 }
