@@ -1,3 +1,8 @@
+![Ingestion pipeline notes](docs/readme-notes/01-ingestion.jpg)
+![Retrieval pipeline and tech stack notes](docs/readme-notes/02-retrieval.jpg)
+![Chunking, retrieval, and structure notes](docs/readme-notes/03-structure.jpg)
+![Guardrails and operations notes](docs/readme-notes/04-ops.jpg)
+
 # NewpageChatBot
 
 A document-grounded RAG chatbot. Upload PDFs to a project, then ask questions
@@ -323,3 +328,8 @@ process on one machine. The gap to production is mostly operational.
     config already forces this when `ENVIRONMENT=production`), `/docs` disabled,
     real `CORS_ORIGINS`, container images, health-check-driven rolling deploys,
     and backups with a tested restore.
+
+![Problem statement and system architecture](docs/readme-notes/05-problem-statement.jpg)
+![Frontend pages and backend API notes](docs/readme-notes/06-frontend-backend.jpg)
+![User stories for auth, dashboard, and ingestion](docs/readme-notes/07-user-stories.jpg)
+![Retrieval, chat, and testing notes](docs/readme-notes/08-retrieval-testing.jpg)
